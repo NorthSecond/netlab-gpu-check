@@ -6,12 +6,26 @@ test can mutate GPU/process state between exporter collection cycles.
 
 import json
 import os
+import time
 
 NVML_TEMPERATURE_GPU = 0
 NVML_CLOCK_SM = 1
 NVML_CLOCK_MEM = 2
 
+# nvmlPerfPolicyType_t values that the exporter asks about.
+NVML_PERF_POLICY_POWER = 0
+NVML_PERF_POLICY_THERMAL = 1
+NVML_PERF_POLICY_SYNC_BOOST = 2
+NVML_PERF_POLICY_BOARD_LIMIT = 3
+
 SCENARIO = os.environ.get("MOCK_NVML_SCENARIO", "/tmp/gputest/scenario.json")
+
+_POLICY_KEYS = {
+    NVML_PERF_POLICY_POWER: "power_ns",
+    NVML_PERF_POLICY_THERMAL: "thermal_ns",
+    NVML_PERF_POLICY_SYNC_BOOST: "sync_boost_ns",
+    NVML_PERF_POLICY_BOARD_LIMIT: "board_limit_ns",
+}
 
 
 class NVMLError(Exception):
@@ -45,6 +59,17 @@ class _Proc:
         self.usedGpuMemory = used
 
 
+class _ViolationTime:
+    def __init__(self, ns):
+        self.referenceTime = 1700000000000000000
+        self.violationTime = ns
+
+
+class _PciInfo:
+    def __init__(self, bus_id):
+        self.busId = bus_id.encode()
+
+
 def _load():
     try:
         with open(SCENARIO) as f:
@@ -69,10 +94,13 @@ def nvmlShutdown():
 
 
 def nvmlDeviceGetCount():
-    s = _load()
-    if s.get("count_fails"):
+    scenario = _load()
+    delay = scenario.get("count_delay")
+    if delay:
+        time.sleep(float(delay))
+    if scenario.get("count_fails"):
         raise NVMLError("unknown error")
-    return len(s.get("gpus", []))
+    return len(scenario.get("gpus", []))
 
 
 def nvmlDeviceGetHandleByIndex(i):
@@ -90,6 +118,13 @@ def nvmlDeviceGetName(handle):
 
 def nvmlDeviceGetUUID(handle):
     return handle.cfg.get("uuid", "GPU-%d" % handle.index)
+
+
+def nvmlDeviceGetPciInfo(handle):
+    if handle.cfg.get("pci_fails"):
+        raise NVMLError_NotSupported("not supported")
+    bus_id = handle.cfg.get("bus_id", "00000000:%02X:00.0" % (0x3B + handle.index))
+    return _PciInfo(bus_id)
 
 
 def nvmlDeviceGetMemoryInfo(handle):
@@ -110,6 +145,25 @@ def nvmlDeviceGetPowerUsage(handle):
     if handle.cfg.get("power_fails"):
         raise NVMLError_NotSupported("not supported")
     return handle.cfg.get("power_mw", 70000)
+
+
+def nvmlDeviceGetPowerManagementLimit(handle):
+    if handle.cfg.get("power_limit_fails"):
+        raise NVMLError_NotSupported("not supported")
+    return handle.cfg.get("power_limit_mw", 140000)
+
+
+def nvmlDeviceGetPerformanceState(handle):
+    if handle.cfg.get("perf_state_fails"):
+        raise NVMLError_NotSupported("not supported")
+    return handle.cfg.get("perf_state", 0)
+
+
+def nvmlDeviceGetViolationStatus(handle, perfPolicyType):
+    violation = handle.cfg.get("violation", {})
+    if handle.cfg.get("violation_fails") or perfPolicyType not in _POLICY_KEYS:
+        raise NVMLError_NotSupported("not supported")
+    return _ViolationTime(violation.get(_POLICY_KEYS[perfPolicyType], 0))
 
 
 def nvmlDeviceGetFanSpeed(handle):

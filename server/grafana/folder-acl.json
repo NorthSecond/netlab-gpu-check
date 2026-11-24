@@ -1,0 +1,20 @@
+{
+  "_comment": [
+    "Grafana 的目录权限不归文件化 provisioning 管（存在 grafana-data 卷的 DB 里），",
+    "所以这里声明期望值，由 compose 里的一次性服务 grafana-acl 在每次 up 时对齐。",
+    "改权限请改这个文件，不要只在 UI 里改——下次 up 会被这里覆盖。",
+    "items 支持三种写法：",
+    "  {\"role\": \"Admin|Editor|Viewer\", \"permission\": \"View|Edit|Admin\"}",
+    "  {\"team\": \"团队名\", \"permission\": \"View\"}",
+    "  {\"userLogin\": \"登录名\", \"permission\": \"View\"}",
+    "注意：匿名访客的 org 角色就是 Viewer，所以按 role 授权无法区分“匿名”和“已登录 Viewer”；",
+    "要让“登录即可看”，请授权具体 team 或 user，而不是 role Viewer。"
+  ],
+  "folders": {
+    "Admin": {
+      "items": [
+        {"role": "Admin", "permission": "Admin"}
+      ]
+    }
+  }
+}

@@ -2,13 +2,29 @@ global:
   scrape_interval: 20s
   evaluation_interval: 20s
 
+# Two jobs, two target files. They used to share one glob, which meant every
+# target got scraped by every job; keeping them separate is what allows the GPU
+# exporter (:9745, 5s collection) and node_exporter (:9100, procfs on demand) to
+# have different intervals and timeouts.
+#
+# NOTE: both directories are mounted as *directories*, not single files.
+# Replacing a bind-mounted file (vim, sed -i, ansible copy all swap the inode)
+# leaves the container reading the old content forever; a directory mount always
+# picks up the new file.
 scrape_configs:
   - job_name: 'gpu-nodes'
+    scrape_interval: 20s
     file_sd_configs:
-      # NOTE: mounted as a *directory*, not a single file. Replacing a
-      # bind-mounted file (vim, sed -i, ansible copy all swap the inode) leaves
-      # the container reading the old content forever; a directory mount always
-      # picks up the new file.
       - files:
-          - '/etc/prometheus/targets/*.json'
+          - '/etc/prometheus/targets/gpu-nodes.json'
+        refresh_interval: 1m
+
+  - job_name: 'node-nodes'
+    # node_exporter is only read once a minute: node capacity moves slowly and
+    # the per-CPU/per-device series are the expensive part of this deployment.
+    scrape_interval: 60s
+    scrape_timeout: 10s
+    file_sd_configs:
+      - files:
+          - '/etc/prometheus/targets/node-nodes.json'
         refresh_interval: 1m

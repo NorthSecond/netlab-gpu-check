@@ -14,7 +14,7 @@ REPO="$(cd "$HERE/.." && pwd)"
 # shellcheck source=/dev/null
 . "$HERE/common.sh"
 
-ALL_SUITES="static relay exporter proxy install"
+ALL_SUITES="static relay exporter proxy install node-exporter monitoring grafana-acl"
 WANT=""
 USE_DOCKER=1
 
@@ -79,6 +79,33 @@ run_suite() {
                 -v "$HERE:/tests:ro" \
                 "$ALPINE_IMAGE" sh -c \
                 'apk add -q bash python3 py3-pip py3-virtualenv curl procps >/dev/null 2>&1; sh /tests/install/install_test.sh'
+            rc=$?
+            ;;
+        grafana-acl)
+            if [ "$USE_DOCKER" -ne 1 ] || ! command -v docker >/dev/null 2>&1; then
+                skip "docker 不可用"; record "$name" "SKIP (no docker)"; SKIPPED=$((SKIPPED + 1)); return 0
+            fi
+            python3 "$HERE/grafana/folder_acl_test.py"
+            rc=$?
+            ;;
+        monitoring)
+            if [ "$USE_DOCKER" -ne 1 ] || ! command -v docker >/dev/null 2>&1; then
+                skip "docker 不可用"; record "$name" "SKIP (no docker)"; SKIPPED=$((SKIPPED + 1)); return 0
+            fi
+            python3 "$HERE/monitoring/monitoring_test.py"
+            rc=$?
+            ;;
+        node-exporter)
+            if [ "$USE_DOCKER" -ne 1 ] || ! command -v docker >/dev/null 2>&1; then
+                skip "docker 不可用"; record "$name" "SKIP (no docker)"; SKIPPED=$((SKIPPED + 1)); return 0
+            fi
+            docker run --rm \
+                -e TESTS_DIR=/tests \
+                -e CLIENT_DIR=/client \
+                -v "$REPO/client:/client:ro" \
+                -v "$HERE:/tests:ro" \
+                "$ALPINE_IMAGE" sh -c \
+                'apk add -q bash python3 curl procps >/dev/null 2>&1; sh /tests/install/node_exporter_test.sh'
             rc=$?
             ;;
         *)

@@ -33,6 +33,8 @@ logs/
 # Real Prometheus scrape targets (contains internal IPs/hostnames).
 # Copy targets.json.example -> targets.json and edit before deploying.
 server/targets.json
+# Same for the node_exporter target list; the supported location is targets.d/.
+server/node-targets.json
 
 # Local environment overrides for docker-compose (e.g. Grafana credentials)
 server/.env

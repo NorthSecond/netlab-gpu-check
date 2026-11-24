@@ -136,6 +136,90 @@
       "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center"}
     },
     {
+      "id": 5,
+      "title": "GPUs by Card Type",
+      "type": "bargauge",
+      "datasource": {"uid": "prometheus", "type": "prometheus"},
+      "targets": [
+        {
+          "expr": "count by (name) (gpu_info{node=~\"$node\"})",
+          "legendFormat": "{{name}}",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {"h": 6, "w": 8, "x": 0, "y": 4},
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"color": "blue", "value": null}]
+          }
+        }
+      },
+      "options": {"orientation": "horizontal", "displayMode": "gradient", "showUnfilled": true}
+    },
+    {
+      "id": 6,
+      "title": "Avg Utilization by Card Type",
+      "type": "bargauge",
+      "datasource": {"uid": "prometheus", "type": "prometheus"},
+      "targets": [
+        {
+          "expr": "avg by (name) (gpu_utilization_percent{node=~\"$node\"} * on (instance, gpu_index) group_left(name) gpu_info{node=~\"$node\"})",
+          "legendFormat": "{{name}}",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {"h": 6, "w": 8, "x": 8, "y": 4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 70},
+              {"color": "red", "value": 90}
+            ]
+          }
+        }
+      },
+      "options": {"orientation": "horizontal", "displayMode": "gradient", "showUnfilled": true}
+    },
+    {
+      "id": 7,
+      "title": "Memory % by Card Type",
+      "type": "bargauge",
+      "datasource": {"uid": "prometheus", "type": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (name) (gpu_memory_used_bytes{node=~\"$node\"} * on (instance, gpu_index) group_left(name) gpu_info{node=~\"$node\"}) / sum by (name) (gpu_memory_total_bytes{node=~\"$node\"} * on (instance, gpu_index) group_left(name) gpu_info{node=~\"$node\"}) * 100",
+          "legendFormat": "{{name}}",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {"h": 6, "w": 8, "x": 16, "y": 4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 80},
+              {"color": "red", "value": 95}
+            ]
+          }
+        }
+      },
+      "options": {"orientation": "horizontal", "displayMode": "gradient", "showUnfilled": true}
+    },
+    {
       "id": 10,
       "title": "Nodes Overview",
       "type": "table",
@@ -158,9 +242,27 @@
           "format": "table",
           "instant": true,
           "refId": "C"
+        },
+        {
+          "expr": "(1 - avg by (node) (rate(node_cpu_seconds_total{mode=\"idle\"}[$__rate_interval]))) * 100",
+          "format": "table",
+          "instant": true,
+          "refId": "D"
+        },
+        {
+          "expr": "node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes * 100",
+          "format": "table",
+          "instant": true,
+          "refId": "E"
+        },
+        {
+          "expr": "node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"rootfs|squashfs|overlay|tmpfs\"} / node_filesystem_size_bytes{mountpoint=\"/\",fstype!~\"rootfs|squashfs|overlay|tmpfs\"} * 100",
+          "format": "table",
+          "instant": true,
+          "refId": "F"
         }
       ],
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 10},
       "fieldConfig": {
         "defaults": {},
         "overrides": [
@@ -175,6 +277,33 @@
           },
           {
             "matcher": {"id": "byName", "options": "Avg Util %"},
+            "properties": [
+              {"id": "custom.displayMode", "value": "gradient-gauge"},
+              {"id": "unit", "value": "percent"},
+              {"id": "min", "value": 0},
+              {"id": "max", "value": 100}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "CPU %"},
+            "properties": [
+              {"id": "custom.displayMode", "value": "gradient-gauge"},
+              {"id": "unit", "value": "percent"},
+              {"id": "min", "value": 0},
+              {"id": "max", "value": 100}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "Mem Avail %"},
+            "properties": [
+              {"id": "custom.displayMode", "value": "gradient-gauge"},
+              {"id": "unit", "value": "percent"},
+              {"id": "min", "value": 0},
+              {"id": "max", "value": 100}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "Root FS Avail %"},
             "properties": [
               {"id": "custom.displayMode", "value": "gradient-gauge"},
               {"id": "unit", "value": "percent"},
@@ -197,6 +326,9 @@
               "Value #A": "GPUs",
               "Value #B": "Memory %",
               "Value #C": "Avg Util %",
+              "Value #D": "CPU %",
+              "Value #E": "Mem Avail %",
+              "Value #F": "Root FS Avail %",
               "node": "Node"
             }
           }
@@ -227,7 +359,7 @@
           "refId": "A"
         }
       ],
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 10},
       "fieldConfig": {
         "defaults": {},
         "overrides": [
@@ -268,30 +400,60 @@
       "datasource": {"uid": "prometheus", "type": "prometheus"},
       "targets": [
         {
-          "expr": "sum(gpu_process_memory_bytes) by (container)",
+          "expr": "gpu_container_memory_bytes",
           "format": "table",
-          "instant": true
+          "instant": true,
+          "refId": "A"
+        },
+        {
+          "expr": "gpu_container_cpu_cores",
+          "format": "table",
+          "instant": true,
+          "refId": "B"
+        },
+        {
+          "expr": "gpu_container_processes",
+          "format": "table",
+          "instant": true,
+          "refId": "C"
+        },
+        {
+          "expr": "gpu_container_gpus",
+          "format": "table",
+          "instant": true,
+          "refId": "D"
         }
       ],
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 12},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 18},
       "fieldConfig": {
         "defaults": {},
         "overrides": [
           {
-            "matcher": {"id": "byName", "options": "Memory"},
+            "matcher": {"id": "byName", "options": "GPU Memory"},
             "properties": [
               {"id": "custom.displayMode", "value": "gradient-gauge"},
               {"id": "unit", "value": "bytes"}
             ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "CPU Cores"},
+            "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 2}]
           }
         ]
       },
       "transformations": [
+        {"id": "merge", "options": {}},
         {
           "id": "organize",
           "options": {
-            "excludeByName": {"Time": true, "__name__": true, "job": true, "instance": true},
-            "renameByName": {"Value": "Memory", "container": "User"}
+            "excludeByName": {"Time": true, "__name__": true, "job": true, "instance": true, "Value": true},
+            "renameByName": {
+              "Value #A": "GPU Memory",
+              "Value #B": "CPU Cores",
+              "Value #C": "Processes",
+              "Value #D": "GPUs",
+              "container": "User"
+            }
           }
         },
         {
@@ -299,7 +461,7 @@
           "options": {
             "sort": [
               {
-                "field": "Memory",
+                "field": "GPU Memory",
                 "desc": true
               }
             ]
@@ -314,7 +476,7 @@
       "collapsed": false,
       "repeat": "node",
       "repeatDirection": "v",
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 20},
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 26},
       "panels": [
         {
           "id": 21,

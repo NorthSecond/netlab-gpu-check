@@ -45,6 +45,7 @@ groups:
         annotations:
           summary: "GPU 节点离线: {{ $labels.instance }}"
           description: "节点 {{ $labels.instance }} 已超过 1 分钟无法连接，GPU 监控中断。"
+          dashboard: "/d/gpu-overview-v2"
         labels:
           severity: critical
 
@@ -87,5 +88,470 @@ groups:
         annotations:
           summary: "GPU 信息缺失: {{ $labels.instance }}"
           description: "节点 {{ $labels.instance }} 可达，但未上报 gpu_info 指标，可能是 NVIDIA 驱动或 NVML 异常。"
+          dashboard: "/d/gpu-overview-v2"
+        labels:
+          severity: warning
+
+      # ===========================================
+      # 告警 3: 占卡空转（有显存占用但几乎不计算）
+      # 必须带 gpu_up == 1：掉卡后旧值仍保留，否则会误报成空转。
+      # 注意用过滤形式 `gpu_up == 1`（只保留值为 1 的 series），不能用
+      # `gpu_up == bool 1`：后者对值为 0 的 series 也返回一个 series，and 只看
+      # 标签是否存在，掉卡的卡照样会被保留。
+      # ===========================================
+      - uid: gpu-idle-holding-lock
+        title: GPU Idle Holding Lock
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: '(avg_over_time(gpu_utilization_percent[10m]) < bool 5) and (avg_over_time(gpu_memory_used_bytes[10m]) > bool 4e9) and on (instance, job, node, gpu_index) (gpu_up == 1)'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        annotations:
+          summary: "GPU 空转占卡: {{ $labels.node }} GPU{{ $labels.gpu_index }}"
+          description: "{{ $labels.node }} GPU{{ $labels.gpu_index }} 连续 10 分钟利用率 <5% 但显存占用 >4GB，可能有人在占卡不训练。"
+          dashboard: "/d/gpu-overview-v2?var-node={{ $labels.node }}"
+        labels:
+          severity: warning
+
+      # ===========================================
+      # 告警 4: 单卡消失（NVML 看不到这张卡了）
+      # 先看 gpu_up，而不是“指标消失”：掉卡时 exporter 保留旧 series
+      # ===========================================
+      - uid: gpu-not-reporting
+        title: GPU Not Reporting
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'gpu_up == 0'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+        noDataState: OK
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "GPU 不可见: {{ $labels.node }} GPU{{ $labels.gpu_index }}"
+          description: "{{ $labels.node }} GPU{{ $labels.gpu_index }} 已 3 分钟未被 NVML 报告，可能是掉卡或 Xid 错误。"
+          dashboard: "/d/node-detail?var-node={{ $labels.node }}"
+        labels:
+          severity: critical
+
+      # ===========================================
+      # 告警 5: 卡数异常
+      # 兜住 exporter 重启后不记得“曾经有过第 N 张卡”的情况：
+      # gpu_up 只会覆盖本次启动后看过的卡，gpu_count 才是当前真实数量。
+      #
+      # 不写死卡数：节点卡数并不相同（S54 是 A6000×2 + 5090×6，其它节点也可能
+      # 不同），写死 8 会在少卡节点上永久误报。这里跟“最近 6 小时见过的最大卡数”
+      # 比，异构节点天然不告警，而同一次运行内掉卡/重启后少卡都会被抓到。
+      # 代价：卡被正常拔掉后最多告警 6 小时，确认是计划内变更后忽略即可。
+      # ===========================================
+      - uid: gpu-count-mismatch
+        title: GPU Count Mismatch
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 21600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'gpu_count < bool max_over_time(gpu_count[6h])'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: OK
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "GPU 卡数下降: {{ $labels.node }}"
+          description: "{{ $labels.node }} 当前 gpu_count={{ $value }}，低于最近 6 小时见过的最大值；可能掉卡、驱动异常，或 exporter 重启后少看到一张卡。"
+          dashboard: "/d/gpu-overview-v2"
+        labels:
+          severity: critical
+
+      # ===========================================
+      # 告警 6: 采集停滞
+      # up=1 只说明 HTTP 还活着；NVML 卡住时 exporter 会一直返回旧值
+      # ===========================================
+      - uid: gpu-exporter-stale
+        title: GPU Exporter Stale
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'time() - gpu_exporter_last_success_timestamp_seconds'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 120
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "GPU exporter 采集停滞: {{ $labels.instance }}"
+          description: "{{ $labels.instance }} 已超过 2 分钟没有成功采集，指标可能已陈旧（NVML 阻塞或驱动异常）。"
+          dashboard: "/d/gpu-overview-v2"
+        labels:
+          severity: warning
+
+      # ===========================================
+      # 告警 7: 热降频
+      # 只统计 thermal 原因；power/board_limit 是正常功耗管理，不告警
+      # ===========================================
+      - uid: gpu-thermal-throttling
+        title: GPU Thermal Throttling
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'increase(gpu_violation_seconds_total{reason="thermal"}[10m])'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 60
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "GPU 热降频: {{ $labels.node }} GPU{{ $labels.gpu_index }}"
+          description: "{{ $labels.node }} GPU{{ $labels.gpu_index }} 10 分钟内因温度降频超过 60 秒，检查散热/风道。"
+          dashboard: "/d/node-detail?var-node={{ $labels.node }}"
+        labels:
+          severity: warning
+
+      # ===========================================
+      # 告警 8: node_exporter 离线
+      # 节点级指标整体缺失时也要报，所以 noDataState 是 Alerting
+      # ===========================================
+      - uid: node-exporter-down
+        title: Node Exporter Down
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'up{job="node-nodes"}'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+        noDataState: Alerting
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "node_exporter 离线: {{ $labels.instance }}"
+          description: "{{ $labels.instance }} 的 node_exporter(:9100) 抓不到，CPU/内存/磁盘/网络指标缺失。"
+          dashboard: "/d/node-detail?var-node={{ $labels.node }}"
+        labels:
+          severity: warning
+
+      # ===========================================
+      # 告警 9: 节点内存紧张
+      # ===========================================
+      - uid: node-memory-low
+        title: Node Memory Low
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 0.05
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "节点内存紧张: {{ $labels.node }}"
+          description: "{{ $labels.node }} 可用内存低于 5% 且持续 10 分钟，容器内的任务可能已被 OOM。"
+          dashboard: "/d/node-detail?var-node={{ $labels.node }}"
+        labels:
+          severity: warning
+
+      # ===========================================
+      # 告警 10: 根文件系统空间不足
+      # ===========================================
+      - uid: node-root-fs-low
+        title: Node Root Filesystem Low
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'node_filesystem_avail_bytes{mountpoint="/",fstype!~"rootfs|squashfs|overlay|tmpfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"rootfs|squashfs|overlay|tmpfs"}'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 0.1
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "根文件系统空间不足: {{ $labels.node }}"
+          description: "{{ $labels.node }} 根分区可用空间低于 10% 且持续 10 分钟，镜像/日志写入可能失败。"
+          dashboard: "/d/node-detail?var-node={{ $labels.node }}"
+        labels:
+          severity: warning
+
+      # ===========================================
+      # 告警 11: Xid 事件（P4，独立灰度）
+      # 只覆盖 exporter 启动之后读到的记录：重启、ring buffer 溢出、
+      # 服务停机期间的事件可能丢失，因此这条告警不代表"历史上从未发生"
+      #
+      # 用事件时间戳而不是 increase(counter)：counter 的 series 由第一次事件
+      # 创建、初值就是 1，窗口里没有 0 样本时 increase() 恒为 0，第一条 Xid
+      # 永远不会告警（promtool 回归用例见 tests/monitoring/）。
+      # ===========================================
+      - uid: gpu-xid-event
+        title: GPU Xid Event
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'time() - gpu_xid_last_event_timestamp_seconds < 300'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: OK
+        execErrState: Error
+        for: 0m
+        annotations:
+          summary: "GPU Xid 事件: {{ $labels.node }} GPU{{ $labels.gpu_index }}"
+          description: "{{ $labels.node }} GPU{{ $labels.gpu_index }} 在 PCI {{ $labels.pci_bus_id }} 上出现 {{ $labels.kind }} {{ $labels.xid }}（{{ $value }} 秒前）；未知 BDF 时 gpu_index 为 unknown，请按 pci_bus_id 定位。5 分钟内没有新事件会自动恢复。"
+          dashboard: "/d/node-detail?var-node={{ $labels.node }}"
+        labels:
+          severity: critical
+
+      # ===========================================
+      # 告警 12: Xid 读取器不可用
+      # /dev/kmsg 读不到（权限、内核配置）时 Xid 覆盖为零，必须显式告警
+      # ===========================================
+      - uid: gpu-xid-reader-down
+        title: GPU Xid Reader Down
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'gpu_xid_reader_up'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Xid 读取器不可用: {{ $labels.instance }}"
+          description: "{{ $labels.instance }} 的 exporter 读不到 /dev/kmsg（权限或内核配置），该节点的 Xid 事件不会被上报。"
+          dashboard: "/d/node-detail?var-node={{ $labels.node }}"
+        labels:
+          severity: warning
+
+      # ===========================================
+      # 告警 13: Xid 读取溢出
+      # reader_up 会在下一次成功读取后立刻恢复，5 分钟的 for 很可能一次都看不到
+      # 溢出；用累计计数器（启动时置 0）的 increase 才能稳定捕捉"事件已丢失"
+      # ===========================================
+      - uid: gpu-xid-reader-overflow
+        title: GPU Xid Reader Overflow
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1200
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'increase(gpu_xid_reader_overflow_total[10m])'
+              refId: A
+              instant: true
+          - refId: B
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              expression: A
+              type: threshold
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: OK
+        execErrState: Error
+        for: 0m
+        annotations:
+          summary: "Xid 读取溢出: {{ $labels.instance }}"
+          description: "{{ $labels.instance }} 的内核日志 ring buffer 溢出过，期间发生的 Xid 事件已丢失；检查 dmesg 刷新频率或调小采集间隔。"
+          dashboard: "/d/node-detail?var-node={{ $labels.node }}"
         labels:
           severity: warning

@@ -52,6 +52,30 @@ services:
       - prometheus
     restart: unless-stopped
 
+  # 目录权限（folder ACL）不在 provisioning 文件里，而是存在 grafana-data 卷的
+  # grafana.db 中。重建 volume / 换机器后，"Admin 目录匿名不可见" 会静默丢失，
+  # 所以这里用一次性作业把它声明式地补回来（配置在 grafana/folder-acl.json）。
+  # 幂等：已一致时只打印一句就退出；失败只影响本容器（docker compose ps 可见），
+  # 不阻塞 prometheus/grafana。改权限请改 JSON，不要只在 UI 里改。
+  grafana-acl:
+    image: python:3.11-slim
+    container_name: grafana-acl
+    command: ["python", "-u", "/app/folder-acl.py"]
+    volumes:
+      - ./grafana/folder-acl.json:/app/folder-acl.json:ro
+      - ./grafana/folder-acl.py:/app/folder-acl.py:ro
+    environment:
+      - GRAFANA_URL=http://grafana:3000
+      - GRAFANA_USER=${GF_SECURITY_ADMIN_USER:-admin}
+      - GRAFANA_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD:-admin}
+      # 可选、且优先：服务账号 token，不受“密码只在首次初始化生效”影响
+      - GRAFANA_TOKEN=${GRAFANA_ACL_TOKEN:-}
+      - FOLDER_ACL_CONFIG=/app/folder-acl.json
+    depends_on:
+      - grafana
+    # 一次性作业：不重启，失败时 docker compose ps 显示 Exited (1)
+    restart: "no"
+
   # Grafana 的对外入口：匿名仍可看 Public 看板，但告警通知类 API 只对
   # 已登录用户开放（匿名访客本来就能读到 contact point 里的地址）。
   grafana-proxy:

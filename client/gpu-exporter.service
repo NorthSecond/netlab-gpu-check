@@ -16,8 +16,11 @@ TimeoutStopSec=15
 StandardOutput=journal
 StandardError=journal
 
-# Hardening. NOTE: do *not* add PrivateDevices=true - NVML needs /dev/nvidia*.
-# The exporter only reads /proc/<pid>/{cgroup,comm} and talks to NVML.
+# Hardening. NOTE: do *not* add PrivateDevices=true - NVML needs /dev/nvidia*,
+# and the Xid reader (gpu_xid_*) needs the host's /dev/kmsg.
+# The exporter only reads /proc/<pid>/{cgroup,comm,stat,status} and /dev/kmsg
+# (non-blocking, new records only) and talks to NVML. It runs as root because
+# /dev/kmsg is 0600 root:root; without that permission gpu_xid_reader_up stays 0.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

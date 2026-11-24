@@ -3,7 +3,8 @@
 极简设计：Server 端 Docker Compose（Prometheus + Grafana），Client 端 systemd + Python venv。
 
 ```
-client/    exporter.py + install.sh + requirements.txt + gpu-exporter.service
+client/    exporter.py + install.sh + install-node-exporter.sh +
+           requirements.txt + gpu-exporter.service
 server/    docker-compose.yml + prometheus.yml + targets.d/ + grafana/provisioning/
            proxy/grafana.conf       Grafana 对外入口（nginx，拦截泄漏端点）
            feishu-relay/relay.py    Grafana 告警 -> 飞书自定义机器人的格式转换
@@ -22,32 +23,73 @@ Prometheus ──查询──> Grafana(告警规则) ──webhook──> feishu
 
 ## 0. 首次配置（脱敏后必做）
 
+### 0.1 先确认 `grafana-acl` 用的凭据（**不然后面的目录权限不会生效**）
+
+`server/docker-compose.yml` 里的一次性作业 `grafana-acl` 要登录 Grafana 才能把
+`Admin` 目录设成"匿名不可见"。它按这个顺序取凭据：
+
+1. `GRAFANA_ACL_TOKEN`（推荐）：服务账号 token，不受下面那个"密码只在首次初始化
+   生效"的坑影响。Grafana → **Administration → Users and access → Service accounts**
+   → Add（role 选 **Admin**）→ Add token → 把 `glsa_...` 填进 `server/.env`。
+2. 回退到 `GF_SECURITY_ADMIN_USER` / `GF_SECURITY_ADMIN_PASSWORD`。
+
+> ⚠️ **之后再改 `.env` 里的密码不会生效**：`GF_SECURITY_ADMIN_PASSWORD` 只在 Grafana
+> 数据库第一次初始化时写入。如果密码后来改过（UI 或 CLI），而 `.env` 里还是旧值，
+> `grafana-acl` 会以旧密码登录失败并停成 `Exited (1)`。
+> 处理方式二选一：
+>
+> ```bash
+> # a) 把 .env 改成当前密码；或直接重置回 .env 里的值
+> cd server && docker compose exec grafana grafana cli admin reset-admin-password '<当前密码>'
+> # b) 用服务账号 token（推荐，之后改密码也不受影响）
+> $EDITOR server/.env    # GRAFANA_ACL_TOKEN=glsa_...
+> ```
+>
+> 每次 `docker compose up -d` 后确认一眼：
+>
+> ```bash
+> cd server
+> docker compose ps grafana-acl          # 应为 Exited (0)
+> docker compose logs --tail 5 grafana-acl   # "permissions applied" 或 "already matches"
+> ```
+>
+> 如果显示 `Exited (1)`，日志里会明确写是"密码不对"还是"token 无效"。
+
+### 0.2 复制模板文件
+
 仓库中真实的运行时配置（包含内网 IP、Grafana 凭据、Webhook）已通过 `.gitignore`
 排除，只提交了 `*.example` 模板。首次部署时需要复制并按需修改：
 
 ```bash
 # 服务端：抓取目标 + Grafana 凭据
 mkdir -p server/targets.d
-cp server/targets.json.example server/targets.d/targets.json
-cp server/.env.example            server/.env
+cp server/targets.json.example      server/targets.d/gpu-nodes.json
+cp server/node-targets.json.example server/targets.d/node-nodes.json
+cp server/.env.example              server/.env
 
 # 用编辑器打开后填写真实值
-$EDITOR server/targets.d/targets.json   # 写入要监控的 GPU 节点
-$EDITOR server/.env                     # 修改 Grafana 管理员密码、Webhook 等
+$EDITOR server/targets.d/gpu-nodes.json    # GPU exporter(:9745) 目标
+$EDITOR server/targets.d/node-nodes.json   # node_exporter(:9100) 目标
+$EDITOR server/.env                        # 修改 Grafana 管理员密码、Webhook 等
 ```
+
+两个目标文件必须**分开**：`prometheus.yml` 里 `gpu-nodes` job 只读
+`gpu-nodes.json`、`node-nodes` job 只读 `node-nodes.json`。以前共用一个
+`*.json` glob，结果同一个目标被两个 job 各抓一次。两边请给同一台机器写**相同
+的 `node` 标签**，否则 GPU 指标和节点指标关联不上。
 
 | 文件 | 作用 | 是否提交 |
 | --- | --- | --- |
-| `server/targets.d/targets.json` | Prometheus file_sd 抓取目标列表 | ❌ 已 ignore |
-| `server/targets.json.example` | 抓取目标模板 | ✅ |
-| `server/.env` | Grafana 用户名/密码、Webhook、端口覆盖 | ❌ 已 ignore |
+| `server/targets.d/gpu-nodes.json` | `gpu-nodes` job 的 file_sd 目标（:9745） | ❌ 已 ignore |
+| `server/targets.d/node-nodes.json` | `node-nodes` job 的 file_sd 目标（:9100） | ❌ 已 ignore |
+| `server/targets.json.example` | GPU 目标模板（只有 :9745） | ✅ |
+| `server/node-targets.json.example` | node_exporter 目标模板（只有 :9100） | ✅ |
+| `server/.env` | Grafana 用户名/密码、`GRAFANA_ACL_TOKEN`、Webhook、端口覆盖 | ❌ 已 ignore |
 | `server/.env.example` | 环境变量模板 | ✅ |
 | `server/docker-compose.yml` | Compose 服务定义（读取 `.env`，镜像版本已固定） | ✅ |
 | `server/prometheus.yml` | Prometheus 主配置（无敏感信息） | ✅ |
-
-> **容器密码只在首次初始化时生效**：`GF_SECURITY_ADMIN_PASSWORD` 只在 Grafana
-> 数据库第一次初始化时写入。之后改 `.env` 里的密码不会生效，请用
-> `docker compose exec grafana grafana cli admin reset-admin-password <新密码>`。
+| `server/grafana/folder-acl.json` | Admin 目录的期望权限（匿名不可见） | ✅ |
+| `server/grafana/folder-acl.py` | 把上面的权限对齐到 Grafana DB 的幂等作业 | ✅ |
 
 ## 1. 配置飞书告警推送
 
@@ -125,6 +167,73 @@ docker compose up -d
 镜像版本已固定（`prom/prometheus:v3.11.3`、`grafana/grafana:13.0.1`），
 避免重启时被 `latest` 静默升级。升级时改 tag 后 `docker compose up -d`。
 
+### Admin / Public 的可见性：取决于 DB 里的目录权限
+
+实测（Grafana 13.0.1 + 本仓库 provisioning，`GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer`）：
+
+| 场景 | 匿名 `/api/search` | 匿名打开 Admin 看板 | 匿名 `POST /api/ds/query` |
+| --- | --- | --- | --- |
+| **全新部署**（空 `grafana-data`，仓库默认） | 列出 Public + Admin | 200 | 200（能查到 `gpu_process_info` 等新指标） |
+| 已给 **Admin** 目录设过 ACL（如仅 Admin 角色可看） | 只列出 Public | 403 | 200（数据面不受目录权限影响） |
+| 上述 ACL + 部署本次改动（新增 `node-detail`、13 条规则） | 只列出 Public | 403，`node-detail` 也是 403 | 200 |
+| **跑过 `grafana-acl` 作业之后**（= 现在 compose 的默认行为） | 只列出 Public | 403 | 200 |
+
+要点：
+
+- **目录权限不在仓库里**：`dashboard.yml` 只创建目录，folder 权限存在 `grafana-data`
+  卷的 `grafana.db` 中，文件化 provisioning 不管理它。所以"Admin 需登录"是**实例上的
+  既有配置**；全新部署不会自动带出来，换服务器或重建 volume 会静默回到"匿名可看"。
+- **升级不会丢**：换成新版 provisioning（新增看板、13 条规则）后 ACL 仍在，新增的
+  `node-detail` 落在 Admin 目录里自动继承该 ACL（匿名 403），Public 看板不受影响。
+- **目录权限挡不住数据**：Public 看板要匿名可看，就必须放行 `POST /api/ds/query`
+  （grafana-proxy 明确允许），所以匿名仍可直接查任意指标。Grafana OSS 没有
+  datasource 级权限，要真正限制只能在数据面做（见下面的决策记录）。
+
+#### 决策记录：匿名数据面暴露 = 接受（2026-11）
+
+**决定：保持匿名可查 Prometheus，不做数据面隔离。** 也就是说，匿名访客除了 Public
+看板，还可以通过 `POST /api/ds/query` 查到全部指标——包括新加的进程归因
+（`gpu_process_info` 的 pid/container/command、`gpu_process_memory_bytes`、
+`gpu_process_cpu_cores`、`gpu_process_rss_bytes`、容器聚合）和节点指标。
+
+理由与边界：
+
+- 这些数据的敏感性属于"内部运维信息"级别（进程名、LXC 容器名、PID、显存占用），
+  不是凭据或业务数据；集群在内网，`3000` 端口本身应限制在管理网段。
+- 备选方案都有明确代价：关匿名（A）会失去 Public 看板免登录；匿名独立 org + 只含
+  白名单指标的第二个 Prometheus（B）意味着客户端多一份抓取与一份 TSDB。
+- **这不代表"Public 看板不变"就等于"数据不外泄"**：看板是内容分类，数据面始终开放。
+  任何人若据此认定"未登录看不到 GPU 进程"，结论是错的。
+
+重新评估的触发条件 / 做法：对外网暴露 Grafana、出现外部访客、或数据合规要求变化时，
+按 A（`GF_AUTH_ANONYMOUS_ENABLED=false`）或 B（匿名 org + 白名单 Prometheus）处理；
+`tests/grafana/folder_acl_test.py` 里有一条断言记录"匿名仍可查询"，改动数据面时它会
+失败，提醒同步更新本节决策。
+
+### 目录权限已固化（`server/grafana/folder-acl.json`）
+
+因为上面那条风险（重建 volume 就回到"匿名可看"），权限现在**声明在仓库里**，由 compose
+里的一次性作业 `grafana-acl` 在每次 `docker compose up -d` 时对齐：
+
+| 文件 | 作用 |
+| --- | --- |
+| `server/grafana/folder-acl.json` | 期望的目录权限（默认：`Admin` 目录仅 Grafana 管理员可见） |
+| `server/grafana/folder-acl.py` | 幂等作业：读当前 ACL → 不一致才 `POST` → 读回校验 |
+| `server/docker-compose.yml` 的 `grafana-acl` 服务 | 一次性容器，失败只影响它自己 |
+
+行为：
+
+- **改权限请改 JSON**，不要只在 UI 里改——下一次 `docker compose up -d` 会把手工改动覆盖回去
+  （我验证过 `up -d` 会重新运行这个停在 exited 状态的一次性容器）；
+- 已一致时只打印 `already matches`，不写库；
+- 想加同事：在 `items` 里加 `{"userLogin": "alice", "permission": "View"}` 或
+  `{"team": "gpu-ops", "permission": "View"}`。**注意匿名访客的 org 角色就是 Viewer**，
+  所以按 `role: Viewer` 授权无法区分"匿名"和"已登录 Viewer"，要"登录即可看"必须授权具体 user/team；
+- 凭据优先用 `GRAFANA_ACL_TOKEN`（服务账号 token），否则回退到 `.env` 里的管理员口令；
+  详见 0.1。作业用 `/api/user` 校验身份，不会把"匿名回退"当成成功。
+- 失败排查：`docker compose ps` 会显示 `grafana-acl Exited (1)`，
+  `docker compose logs grafana-acl` 里有具体原因（密码不对 / token 无效 / ACL 被 Grafana 拒绝）。
+
 ### 访问面与匿名访问
 
 `GF_AUTH_ANONYMOUS_ENABLED=true`，这样 "GPU Cluster (Public)" 看板不用登录也能看。
@@ -179,10 +288,48 @@ systemctl status gpu-exporter
 journalctl -u gpu-exporter -f
 ```
 
+### node_exporter（节点 CPU/内存/磁盘/网络）
+
+同一台节点上再装一个发行版包提供的 node_exporter，用来判断“是不是机器本身成了
+瓶颈”。用 Ubuntu/Debian 的 `prometheus-node-exporter` 包（受 apt 管理、有
+systemd unit），参数由脚本生成：
+
+```bash
+scp client/install-node-exporter.sh user@gpu01:/tmp/
+ssh user@gpu01 'sudo bash /tmp/install-node-exporter.sh'            # 默认 :9100
+ssh user@gpu01 'sudo bash /tmp/install-node-exporter.sh --listen-address :9200'
+```
+
+脚本做的事情：
+
+- `apt-get install prometheus-node-exporter`，包不存在时按需启用 `universe`；
+- 先读二进制自己的 `--help`，不按版本号硬编码任何参数名：
+  - 有 `--collector.disable-defaults`（22.04 的 1.3.1、24.04 的 1.7.0）就用白名单；
+    20.04 的 0.18.1 没有这个开关，改成对该版本 `--help` 里列出的每个 collector
+    逐个 `--no-collector.*`；
+  - diskstats 过滤参数名按版本探测：24.04 是 `device-exclude`，20.04/22.04 仍是
+    `ignored-devices`；filesystem 是 `mount-points-exclude`（20.04 为
+    `ignored-mount-points`）；
+  - 生成的参数先跑一次 `<bin> <ARGS> --help` 预检，参数不被接受就直接失败，
+    不会写进 unit 里变成重启循环；
+- 白名单只有 `cpu meminfo loadavg stat filesystem diskstats netdev`；
+- `diskstats` 只保留整块物理盘（排除 loop/ram/zram/fd/sr、分区、md/dm 重复设备），
+  `filesystem` 排除 `dev/proc/sys/run/snap` 和容器运行时挂载；
+- 参数写进 `/etc/default/prometheus-node-exporter` 的 `ARGS`（带 managed 块），
+  原来的 `ARGS` 会先备份到 `...pre-monitoring.bak`，可重复执行；
+- 装完校验**运行中进程的参数**、本机 `/metrics` 真有白名单指标、且
+  `node_uname_info` 这类关闭的 collector 确实没有输出，最后再校验宿主 LAN IP 的
+  9100 端口可达。
+
+脚本**不改防火墙**。请用现有防火墙/安全组把 9745、9100、9090 限制到 Prometheus
+来源或管理网段，验收也从允许的网段执行。
+
+> 重跑安装脚本会重启 node_exporter（约 1 秒采集空档），不影响 GPU exporter。
+
 ## 4. 添加新机器到监控
 
-在 `server/targets.d/` 里改 `targets.json`（或新增任意 `*.json`），保存后
-Prometheus 会在 1 分钟内热加载：
+在 `server/targets.d/` 里改 `gpu-nodes.json` 和 `node-nodes.json`，保存后
+Prometheus 会在 1 分钟内热加载。两个文件的 `node` 标签要一致：
 
 ```json
 [
@@ -197,11 +344,27 @@ Prometheus 会在 1 分钟内热加载：
 ]
 ```
 
+```json
+[
+  {
+    "targets": ["gpu01.lab:9100"],
+    "labels": {"node": "gpu01"}
+  },
+  {
+    "targets": ["10.0.0.10:9100"],
+    "labels": {"node": "gpu03"}
+  }
+]
+```
+
+不要图省事把两个文件合并成一个 glob：`gpu-nodes` job 抓 :9745、`node-nodes` job
+抓 :9100，交叉抓取会得到一堆 `up=0` 和重复 series。
+
 之所以挂载**目录**而不是单个文件：`vim`、`sed -i`、`ansible copy` 这类编辑都会
 替换文件 inode，单文件 bind mount 下容器会一直读到旧内容（静默失效）。目录挂载
 没有这个问题，加节点不需要重启容器。
 
-> 不要把真实节点写进 `targets.json.example`——那是给新克隆者看的模板。
+> 不要把真实节点写进 `*.example`——那是给新克隆者看的模板。
 
 ## 5. 查看看板与告警
 
@@ -272,16 +435,48 @@ Prometheus 会在 1 分钟内热加载：
 
 预置规则位于 `server/grafana/provisioning/alerting/rules.yml`：
 
-| 告警名称 | 触发条件 | 严重程度 |
-| --- | --- | --- |
-| GPU Node Down | 节点无法抓取（`up < 1` 或指标整体缺失） | critical |
-| GPU Info Missing | 节点不再上报 `gpu_info` | warning |
+| 告警名称 | 触发条件 | for | 严重程度 |
+| --- | --- | --- | --- |
+| GPU Node Down | `up{job="gpu-nodes"} < 1`（或指标整体缺失） | 1m | critical |
+| GPU Info Missing | 节点不再上报 `gpu_info` | 2m | warning |
+| GPU Idle Holding Lock | 10 分钟平均利用率 `<5%`、平均显存 `>4GB`，且 `gpu_up == 1` | 30m | warning |
+| GPU Not Reporting | `gpu_up == 0`（某张卡从 NVML 消失） | 3m | critical |
+| GPU Count Mismatch | `gpu_count < max_over_time(gpu_count[6h])`（比最近 6 小时见过的最大卡数少） | 3m | critical |
+| GPU Exporter Stale | `time() - last_success > 120s`（采集停滞） | 5m | warning |
+| GPU Thermal Throttling | `increase(gpu_violation_seconds_total{reason="thermal"}[10m]) > 60` | 5m | warning |
+| Node Exporter Down | `up{job="node-nodes"} < 1` | 3m | warning |
+| Node Memory Low | `node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.05` | 10m | warning |
+| Node Root Filesystem Low | 根分区 `avail / size < 0.1` | 10m | warning |
+| GPU Xid Event | `time() - gpu_xid_last_event_timestamp_seconds < 300` | 0m | critical |
+| GPU Xid Reader Down | `gpu_xid_reader_up == 0` | 5m | warning |
+| GPU Xid Reader Overflow | `increase(gpu_xid_reader_overflow_total[10m]) > 0` | 0m | warning |
 
-两条规则都使用 `noDataState: Alerting`，用于兜住「指标整体消失」的情况——这是
-掉卡/失联能被通知到的前提，**不要改成 `NoData`**。
+`noDataState` 的取舍：
 
-`docs/optional-alerts.md` 里还有几条**未启用**的备选规则（exporter 采集停滞、
-单卡从 NVML 消失、温度过高、监控自身心跳），按需合并进 `rules.yml`。
+- `GPU Node Down`、`GPU Info Missing`、`Node Exporter Down` 用 **`Alerting`**——
+  指标整体消失正是要告警的情况，**不要改成 `NoData`**。
+- 其余规则用 `OK`，由上面三条兜底，避免同一个故障发两条通知。
+
+几个刻意的取舍：
+
+- 「占卡空转」必须带 `gpu_up == 1`：掉卡后 exporter 保留最后一次的数值，不带这个
+  条件就会把掉卡误报成空转。这里必须用**过滤形式** `gpu_up == 1`，不能用
+  `gpu_up == bool 1`——后者对值为 0 的 series 也返回一条 series，而 `and` 只看标签
+  是否存在，掉卡的卡照样会被算成空转（`tests/monitoring` 里有专门的反向用例）。
+- 「Xid 事件」用**事件时间戳**而不是 `increase(gpu_xid_events_total[5m])`：counter 的
+  series 由第一次事件创建、初值就是 1，窗口内没有 0 样本时 `increase()` 恒为 0，
+  第一条 Xid 永远不会告警。时间戳口径还能在 5 分钟后自动恢复。
+- 卡数告警用 `gpu_count` 而不是数 `gpu_up`：exporter 重启后不记得曾经有一张卡不见了。
+  卡数**不能写死**——节点之间并不相同（S54 是 A6000×2 + 5090×6，其它节点也可能不是 8 卡），
+  写死 8 会在少卡节点上永久误报，所以改成「低于最近 6 小时见过的最大值」：异构节点不误报，
+  掉卡/重启后少卡照样抓到。代价是卡被计划内拔掉后最多响 6 小时，确认后忽略即可。
+- 热降频只看 `reason="thermal"`。`power`/`board_limit` 属于正常功耗管理，不告警；
+  `gpu_power_draw_watts` 与 `gpu_power_limit_watts` 只在看板上展示对比。
+- 不新增 `vector(1)` 之类的心跳告警，也不加「CPU load 过高」告警；CPU/负载在看板上
+  分开展示。如需覆盖 Prometheus/Grafana 整体失效，要另做外部探测。
+
+`docs/optional-alerts.md` 里保留的是**未启用**的备选规则（温度过高、监控自身心跳），
+按需合并进 `rules.yml`。
 
 ## 8. Client 维护
 
@@ -309,12 +504,45 @@ sudo systemctl daemon-reload
 | `gpu_up{gpu_index}` | 该卡本轮是否被 NVML 看到（1/0），用于判断掉卡 |
 | `gpu_utilization_percent` / `gpu_memory_utilization_percent` | 利用率 |
 | `gpu_memory_{used,free,total}_bytes` | 显存 |
-| `gpu_temperature_celsius` / `gpu_power_draw_watts` / `gpu_fan_speed_percent` | 温度/功耗/风扇（不支持的卡上该 series 不出现） |
+| `gpu_temperature_celsius` / `gpu_power_draw_watts` / `gpu_power_limit_watts` / `gpu_fan_speed_percent` | 温度/功耗/功耗上限/风扇（不支持的卡上该 series 不出现） |
 | `gpu_clock_{sm,memory}_mhz` | 频率 |
+| `gpu_performance_state{gpu_index}` | NVML performance state（P-state，0 最高） |
+| `gpu_violation_seconds_total{gpu_index,reason}` | 累计降频时间，`reason` 为 `thermal`/`power`/`sync_boost`/`board_limit` |
 | `gpu_process_info{gpu_index,pid,container,command}` / `gpu_process_memory_bytes{...}` | 进程（LXC 名从 cgroup 解析）；compute 与 graphics 进程都统计 |
+| `gpu_process_cpu_cores{pid,container}` / `gpu_process_rss_bytes{pid,container}` | 进程整体 CPU 核数/RSS。**不带 `gpu_index`**，多卡进程只算一次 |
+| `gpu_container_{memory_bytes,cpu_cores,processes,gpus}{container}` | 按容器聚合：显存、CPU 核、唯一 PID 数、唯一 GPU 数 |
 | `gpu_count` | NVML 当前报告的总卡数 |
+| `gpu_exporter_build_info{version}` | 恒为 1；用来确认节点上的 exporter 版本 |
 | `gpu_exporter_last_success_timestamp_seconds` | 最近一次采集成功时间戳 |
+| `gpu_exporter_collect_duration_seconds` | 最近一次采集耗时（成功或失败都更新） |
 | `gpu_exporter_collect_errors_total` | 采集失败次数 |
+| `gpu_xid_events_total{gpu_index,pci_bus_id,xid,kind}` | 启动后读到的 Xid/SXid 事件（`kind`=`xid`/`sxid`）；重启后从 0 开始；用于计数/rate |
+| `gpu_xid_last_event_timestamp_seconds{gpu_index,pci_bus_id,xid,kind}` | 该标签组合最近一次事件的时间戳，Xid 告警依据 |
+| `gpu_xid_reader_up` | `/dev/kmsg` 读取器健康度（1/0），无事件时也存在 |
+| `gpu_xid_reader_overflow_total` / `gpu_xid_reader_errors_total` | 溢出/读取失败累计次数（启动即为 0，`increase()` 可用） |
+
+进程的 CPU/RSS 与容器聚合只覆盖 **NVML 报告为 GPU 使用者的进程**，不是容器内全部
+资源消耗；数据加载、预处理等不碰 GPU 的进程不会被统计（那需要 cgroup 级采集，本
+项目不做）。进程身份用 `(pid, starttime)`，PID 重用会重置 CPU 基线，首次看到的进程
+只建立基线、下一周期才发布差值；进程退出或换容器时旧 series 立即删除。
+
+`gpu_process_cpu_cores` 是「上一个采集周期内的平均核数」，5 秒粒度，用于判断谁在
+占 CPU，不是精确的 CPU 时间计量；累计口径请看 exporter 自身的 `process_cpu_seconds_total`。
+
+Xid 只读 `/dev/kmsg` 且不回放启动前的历史，所以 exporter 重启、ring buffer 溢出
+或服务停机期间的事件可能丢失——`gpu_xid_reader_up` 用来暴露读不到的情况，不承诺
+「不丢事件」。
+
+Xid 的读取前提与边界：
+
+- `/dev/kmsg` 是 `0600 root:root`，exporter 以 root 运行（systemd 默认）才读得到；
+  读不到时 `gpu_xid_reader_up=0`，`GPU Xid Reader Down` 会告警，而不是静默不报。
+- 内核日志里的 BDF（如 `0000:3b:00.0`）会按 NVML 的 PCI bus id 映射成 `gpu_index`；
+  映射不到的位置保留 `pci_bus_id`，`gpu_index="unknown"`，不会丢弃事件。
+- 相同文本的新记录算新事件（按读取位置增量处理，不按内容去重）。
+- exporter 重启后 `gpu_xid_events_total` 从 0 重新开始，PromQL 会当成普通 counter reset。
+- 溢出（ring buffer 被覆盖）单独记 `gpu_xid_reader_overflow_total`：`gpu_xid_reader_up`
+  会在下一次成功读取后立刻恢复，靠它做 5 分钟 `for` 的告警很可能漏掉溢出本身。
 
 采集周期 5s（Prometheus 抓取 20s），比抓取更频繁可避免每次抓到同一份旧快照。
 exporter 在 NVML 初始化失败时会**非 0 退出**，由 systemd 重试，而不是假装健康地
@@ -380,11 +608,16 @@ make test
 ```
 
 ```
-static     16 passed   配置/脚本语法、promtool、embedded 同步、密钥与内网 IP 扫描
-relay      27 passed   Grafana -> 飞书 relay 的渲染/加签/关键词/错误/多目标
-exporter   25 passed   exporter 行为（mock NVML，不需要 GPU）
-proxy      17 passed   nginx 前门：匿名被拦、登录放行、公开看板不受影响
-install    15 passed   client/install.sh 端到端（容器内假 GPU 节点）
+static        28 passed   配置/脚本语法、promtool、目标文件拆分、embedded 同步、密钥扫描
+relay         27 passed   Grafana -> 飞书 relay 的渲染/加签/关键词/错误/多目标
+exporter      76 passed   exporter 行为（mock NVML / 假 /proc / 假 kmsg，不需要 GPU）
+proxy         17 passed   nginx 前门：匿名被拦、登录放行、公开看板不受影响
+install       15 passed   client/install.sh 端到端（容器内假 GPU 节点）
+node-exporter 75 passed   client/install-node-exporter.sh（0.18.1/1.3.1/1.7.0 三档参数）
+monitoring   375 passed   PromQL 回归 + Prometheus/Grafana/relay 告警链路与看板查询
+grafana-acl   30 passed   目录权限作业：匿名不可见 Admin、幂等、漂移纠正、失败路径
 ```
 
-全部跑在 mock/容器里，不会连真实飞书、真实 Grafana 或真实 GPU。详见 `tests/README.md`。
+全部跑在 mock/容器里：不连真实飞书、不用真实 GPU，也不读取 `server/.env` 或真实
+targets。`monitoring` 会起一份隔离的 Prometheus/Grafana/relay + 可控假 exporter，
+验证规则真的触发、通知真的送达 mock 端点、恢复通知也送到。详见 `tests/README.md`。
