@@ -400,5 +400,40 @@ finally:
     os.read = real_read
     reader._close()
 
+# --------------------------------------------------------------------------- #
+# 9. an older nvidia-ml-py (missing new bindings) must not break the cycle
+# --------------------------------------------------------------------------- #
+print("\n== 旧版 nvidia-ml-py 缺少新 API 时只丢该 series")
+
+
+def samples():
+    return {line.split(" ")[0]: line.split(" ")[-1]
+            for line in generate_latest().decode().splitlines()
+            if line and not line.startswith("#")}
+
+
+scenario({"gpus": [{"name": "Mock", "uuid": "GPU-mock"}]})
+missing = ("nvmlDeviceGetPowerManagementLimit", "nvmlDeviceGetPerformanceState")
+import pynvml  # noqa: E402  (the mock, same module the exporter imported)
+
+saved = {name: getattr(pynvml, name) for name in missing}
+for name in missing:
+    delattr(pynvml, name)
+try:
+    errors_before = xid_counter("gpu_exporter_collect_errors_total")
+    exporter.collect_once()
+    values = samples()
+    check("采集周期没有失败", xid_counter("gpu_exporter_collect_errors_total"), errors_before)
+    check_true("其它 GPU 指标仍在",
+               any(k.startswith('gpu_utilization_percent{gpu_index="0"}') for k in values),
+               "missing utilization")
+    check("power limit series 被丢弃",
+          [k for k in values if k.startswith("gpu_power_limit_watts")], [])
+    check("performance state series 被丢弃",
+          [k for k in values if k.startswith("gpu_performance_state")], [])
+finally:
+    for name, fn in saved.items():
+        setattr(pynvml, name, fn)
+
 print("\nunit: %d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

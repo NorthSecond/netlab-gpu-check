@@ -813,7 +813,10 @@ def collect_metrics():
             gpu_power_limit_watts.labels(gpu_index=idx).set(
                 pynvml.nvmlDeviceGetPowerManagementLimit(handle) / 1000.0
             )
-        except pynvml.NVMLError as e:
+        except (pynvml.NVMLError, AttributeError) as e:
+            # AttributeError: an older nvidia-ml-py without this binding. Do not
+            # let that break the whole cycle - drop the series like an
+            # unsupported API would.
             _drop(gpu_power_limit_watts, idx)
             warn_once(
                 ("power_limit", idx),
@@ -846,7 +849,7 @@ def collect_metrics():
             gpu_performance_state.labels(gpu_index=idx).set(
                 pynvml.nvmlDeviceGetPerformanceState(handle)
             )
-        except pynvml.NVMLError as e:
+        except (pynvml.NVMLError, AttributeError) as e:
             # Unsupported on some virtualised/older setups.
             _drop(gpu_performance_state, idx)
             warn_once(
