@@ -32,7 +32,7 @@ make test-relay
 | --- | --- |
 | static | `python3` + `pyyaml`；`promtool` 检查额外需要 `prom/prometheus:v3.11.3` 镜像 |
 | relay | `python3`（纯标准库，无需网络，不连真飞书） |
-| exporter | `python3` + `prometheus_client`（缺失时自动建 `tests/.venv` 并安装，需要一次网络） |
+| exporter | `python3`（自动建 `tests/.venv` 并按 `client/requirements.txt` 安装钉死版本，需要一次网络；可用 `PYTHON=` 指定现成解释器） |
 | proxy | `docker` + `nginx:1.28-alpine` |
 | install | `docker` + `alpine:3.22`（容器内 `apk add` 需要网络） |
 | node-exporter | `docker` + `alpine:3.22`（容器内 `apk add` 需要网络） |

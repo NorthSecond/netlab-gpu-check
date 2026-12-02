@@ -17,7 +17,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install python test dependencies
-        run: pip install pyyaml prometheus_client
+        run: pip install pyyaml -r client/requirements.txt
 
       # pre-pull so the static checks can run promtool and the container suites
       # do not spend time pulling images inside the run

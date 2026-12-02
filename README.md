@@ -278,7 +278,7 @@ ssh user@gpu01 'sudo bash /tmp/remote-install.sh'
 ```
 
 `install.sh` 会做前置检查（python3 / venv / nvidia-smi）、装 `requirements.txt`
-里锁定的依赖、安装 systemd 服务，并在结束时**校验 `/metrics` 真的上报了
+里锁定的依赖（钉在同时支持 Ubuntu 20.04 的 Python 3.8 的版本上）、安装 systemd 服务，并在结束时**校验 `/metrics` 真的上报了
 `gpu_info`**，失败就打印 `journalctl` 尾部并以非 0 退出。
 
 > 修改 `client/` 下任何文件后，记得运行 `./scripts/embed-client.sh` 重新生成

@@ -1,7 +1,9 @@
 # Python dependencies for the GPU exporter, pinned to exact versions so every
 # node runs the same bindings (with a version range the nodes drifted apart,
 # and the cycle had to be made tolerant of bindings lacking newer NVML calls).
+# Ubuntu 20.04 nodes ship Python 3.8, so prometheus_client stays on the last
+# release that supports it (0.22 dropped 3.8); the exporter uses no newer API.
 # install.sh records what it actually installed in requirements.lock next to
 # the venv, for auditing.
 nvidia-ml-py==12.570.86
-prometheus_client==0.26.0
+prometheus_client==0.21.1

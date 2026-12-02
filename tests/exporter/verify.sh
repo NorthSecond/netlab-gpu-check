@@ -37,16 +37,21 @@ cleanup() {
 trap cleanup EXIT
 
 # ---- interpreter with prometheus_client ------------------------------------
-PYTHON="${PYTHON:-python3}"
-if ! "$PYTHON" -c 'import prometheus_client' >/dev/null 2>&1; then
+# Run against the versions the nodes get (client/requirements.txt), not
+# whatever happens to be importable. An explicit PYTHON= is used as-is.
+if [ -z "${PYTHON:-}" ]; then
     VENV="$REPO/tests/.venv"
     if [ ! -x "$VENV/bin/python" ]; then
         printf 'creating %s (needs network once)\n' "$VENV"
-        "$PYTHON" -m venv "$VENV" >/dev/null 2>&1 || true
+        python3 -m venv "$VENV" >/dev/null 2>&1 || true
     fi
     if [ -x "$VENV/bin/python" ]; then
-        "$VENV/bin/pip" install -q prometheus_client >/dev/null 2>&1
+        if ! "$VENV/bin/pip" install -q -r "$REPO/client/requirements.txt" >/dev/null 2>&1; then
+            echo "note: could not install client/requirements.txt (offline?); using what $VENV already has" >&2
+        fi
         PYTHON="$VENV/bin/python"
+    else
+        PYTHON=python3
     fi
 fi
 if ! "$PYTHON" -c 'import prometheus_client' >/dev/null 2>&1; then
