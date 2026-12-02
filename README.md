@@ -70,7 +70,7 @@ cp server/.env.example              server/.env
 # 用编辑器打开后填写真实值
 $EDITOR server/targets.d/gpu-nodes.json    # GPU exporter(:9745) 目标
 $EDITOR server/targets.d/node-nodes.json   # node_exporter(:9100) 目标
-$EDITOR server/.env                        # 修改 Grafana 管理员密码、Webhook 等
+$EDITOR server/.env                        # 填 Grafana 管理员密码（必填，留空 compose 会拒绝启动）、Webhook 等
 ```
 
 两个目标文件必须**分开**：`prometheus.yml` 里 `gpu-nodes` job 只读
@@ -164,8 +164,12 @@ docker compose up -d
 如果 9090 / 3000 端口冲突，可以在 `server/.env` 中设置 `PROMETHEUS_PORT` /
 `GRAFANA_PORT` 覆盖。
 
-镜像版本已固定（`prom/prometheus:v3.11.3`、`grafana/grafana:13.0.1`），
+镜像版本已固定（`prom/prometheus:v3.11.3`、`grafana/grafana:13.0.1`、`nginx:1.28-alpine`），
 避免重启时被 `latest` 静默升级。升级时改 tag 后 `docker compose up -d`。
+
+Prometheus 没有开 lifecycle API（它会在无认证的端口上提供 `/-/quit` 和 `/-/reload`）。
+加节点只需改 `targets.d/`，不用重载；改了 `prometheus.yml` 本身用
+`docker compose kill -s HUP prometheus` 重载。
 
 ### Admin / Public 的可见性：取决于 DB 里的目录权限
 
@@ -312,9 +316,9 @@ ssh user@gpu01 'sudo bash /tmp/install-node-exporter.sh --listen-address :9200'
     `ignored-mount-points`）；
   - 生成的参数先跑一次 `<bin> <ARGS> --help` 预检，参数不被接受就直接失败，
     不会写进 unit 里变成重启循环；
-- 白名单只有 `cpu meminfo loadavg stat filesystem diskstats netdev`；
+- 白名单只有 `cpu meminfo loadavg filesystem diskstats netdev`（`stat` 没有任何看板或规则使用）；
 - `diskstats` 只保留整块物理盘（排除 loop/ram/zram/fd/sr、分区、md/dm 重复设备），
-  `filesystem` 排除 `dev/proc/sys/run/snap` 和容器运行时挂载；
+  `filesystem` 排除 `dev/proc/sys/run/snap` 和容器运行时挂载（docker、lxc rootfs、lxcfs）；
 - 参数写进 `/etc/default/prometheus-node-exporter` 的 `ARGS`（带 managed 块），
   原来的 `ARGS` 会先备份到 `...pre-monitoring.bak`，可重复执行；
 - 装完校验**运行中进程的参数**、本机 `/metrics` 真有白名单指标、且

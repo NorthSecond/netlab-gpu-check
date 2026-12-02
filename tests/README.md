@@ -33,9 +33,9 @@ make test-relay
 | static | `python3` + `pyyaml`；`promtool` 检查额外需要 `prom/prometheus:v3.11.3` 镜像 |
 | relay | `python3`（纯标准库，无需网络，不连真飞书） |
 | exporter | `python3` + `prometheus_client`（缺失时自动建 `tests/.venv` 并安装，需要一次网络） |
-| proxy | `docker` + `nginx:1.27-alpine` |
-| install | `docker` + `alpine:latest`（容器内 `apk add` 需要网络） |
-| node-exporter | `docker` + `alpine:latest`（容器内 `apk add` 需要网络） |
+| proxy | `docker` + `nginx:1.28-alpine` |
+| install | `docker` + `alpine:3.22`（容器内 `apk add` 需要网络） |
+| node-exporter | `docker` + `alpine:3.22`（容器内 `apk add` 需要网络） |
 | monitoring | `docker`（`prom/prometheus:v3.11.3`、`grafana/grafana:13.0.1`、`python:3.11-slim`）+ `python3` + `pyyaml` |
 | grafana-acl | `docker`（`grafana/grafana:13.0.1`、`prom/prometheus:v3.11.3`、`python:3.11-slim`）+ `python3` |
 
@@ -84,7 +84,7 @@ make test-relay
 
 ### `tests/proxy/proxy_test.sh`
 
-在 `nginx:1.27-alpine` 里加载真实的 `server/proxy/grafana.conf`，上游换成 mock
+在 `nginx:1.28-alpine` 里加载真实的 `server/proxy/grafana.conf`，上游换成 mock
 （带 session cookie 返回 200，否则 401），因此**两条路径都能验证**：
 
 - 匿名访问 `/api/v1/provisioning/*`、`/apis/notifications.alerting.grafana.app/*` → 401

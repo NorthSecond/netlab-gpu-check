@@ -84,6 +84,11 @@ echo "==> Installing systemd service (port ${PORT})"
 # has not been created yet.
 install -d -m 0755 "$(dirname "${SERVICE_FILE}")"
 install -m 0644 "${SCRIPT_DIR}/gpu-exporter.service" "${SERVICE_FILE}"
+# The unit names /opt/gpu-exporter; keep it consistent with INSTALL_DIR so the
+# override never produces a unit that points at a directory nothing installed.
+if [ "${INSTALL_DIR}" != "/opt/gpu-exporter" ]; then
+    sed -i "s|/opt/gpu-exporter|${INSTALL_DIR}|g" "${SERVICE_FILE}"
+fi
 # Rewrite the port *before* starting the service, otherwise it would come up on
 # the old port and the health check below would fail.
 if [ "${PORT}" != "9745" ]; then

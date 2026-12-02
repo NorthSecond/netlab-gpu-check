@@ -30,8 +30,8 @@ done
 [ -z "$WANT" ] && WANT="$ALL_SUITES"
 
 # Configured once, used by the container-based suites.
-NGINX_IMAGE="${NGINX_IMAGE:-nginx:1.27-alpine}"
-ALPINE_IMAGE="${ALPINE_IMAGE:-alpine:latest}"
+NGINX_IMAGE="${NGINX_IMAGE:-nginx:1.28-alpine}"
+ALPINE_IMAGE="${ALPINE_IMAGE:-alpine:3.22}"
 PYTHON_IMAGE="${PYTHON_IMAGE:-python:3.11-slim}"
 
 declare -a ROWS

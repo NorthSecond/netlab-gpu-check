@@ -272,11 +272,12 @@ for absent in nvme rapl softnet dmi fibrechannel powersupplyclass schedstat ther
     check "不带 0.18.1 不存在的 --no-collector.$absent" \
         "$(echo "$ARGS" | grep -oE -- '--no-collector\.[A-Za-z0-9_]+' | grep -Fxc -- "--no-collector.$absent" || true)" "0"
 done
-for c in cpu meminfo loadavg stat filesystem diskstats netdev; do
+for c in cpu meminfo loadavg filesystem diskstats netdev; do
     # exact match: --no-collector.cpufreq / meminfo_numa must not count
     check "白名单 $c 未被关闭" \
         "$(echo "$ARGS" | grep -oE -- '--no-collector\.[A-Za-z0-9_]+' | grep -Fxc -- "--no-collector.$c" || true)" "0"
 done
+assert_contains "stat 不在白名单，旧版也要显式关闭" "$ARGS" "--no-collector.stat"
 assert_contains "参数预检已执行" "$(cat "$WORK/run-0.18.1.log")" "Checking the generated arguments"
 assert_contains "日志确认白名单生效" "$(cat "$WORK/run-0.18.1.log")" "allow-listed collectors are reporting"
 assert_contains "实际运行参数包含旧 diskstats 名" "$(cat "$STUB_ARGV_FILE")" "--collector.diskstats.ignored-devices="
@@ -320,10 +321,11 @@ assert_contains "新 filesystem 参数名" "$ARGS" "--collector.filesystem.mount
 assert_contains "diskstats 排除 loop/ram/zram" "$ARGS" "loop|ram|zram"
 assert_contains "diskstats 排除分区" "$ARGS" "p?[0-9]+\$"
 assert_contains "diskstats 排除 dm/md 重复设备" "$ARGS" "^(dm-|md|nbd|drbd)[0-9]+"
-assert_contains "挂载点过滤排除 dev/proc/sys/run" "$ARGS" "^/(dev|proc|sys|run|snap|var/lib/(docker|containers|lxcfs))"
-for c in cpu meminfo loadavg stat filesystem diskstats netdev; do
+assert_contains "挂载点过滤排除 dev/proc/sys/run" "$ARGS" "^/(dev|proc|sys|run|snap|var/lib/(docker|containers|lxc|lxcfs))"
+for c in cpu meminfo loadavg filesystem diskstats netdev; do
     assert_contains "启用 $c" "$ARGS" "--collector.$c"
 done
+check "stat 不再启用" "$(echo "$ARGS" | grep -c -- '--collector.stat' || true)" "0"
 check "不生成黑名单" "$(echo "$ARGS" | grep -c -- '--no-collector' || true)" "0"
 assert_contains "运行参数包含白名单" "$(cat "$STUB_ARGV_FILE")" "--collector.disable-defaults"
 assert_contains "日志确认 LAN 可达" "$(cat "$WORK/run-1.7.0.log")" "reachable on the host address"

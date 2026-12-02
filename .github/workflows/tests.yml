@@ -24,8 +24,8 @@ jobs:
       - name: Pull container images
         run: |
           docker pull prom/prometheus:v3.11.3
-          docker pull nginx:1.27-alpine
-          docker pull alpine:latest
+          docker pull nginx:1.28-alpine
+          docker pull alpine:3.22
           docker pull grafana/grafana:13.0.1
           docker pull python:3.11-slim
 

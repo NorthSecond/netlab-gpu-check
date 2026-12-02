@@ -46,9 +46,9 @@ MARK_BEGIN="# >>> gpu-cluster monitoring (managed block: install-node-exporter.s
 MARK_END="# <<< gpu-cluster monitoring"
 
 # Only these collectors are enabled. Everything else (uname, os, time, arp,
-# bonding, nfs, ...) is noise for "is the node the bottleneck" and only adds
-# series.
-COLLECTORS="cpu meminfo loadavg stat filesystem diskstats netdev"
+# bonding, nfs, stat, ...) is noise for "is the node the bottleneck": nothing
+# in the dashboards or alert rules reads it, so it would only add series.
+COLLECTORS="cpu meminfo loadavg filesystem diskstats netdev"
 
 # Replaced/renamed flags, newest first. The first one the binary knows about is
 # used; if none is available the filter is skipped (with a warning) instead of
@@ -61,8 +61,8 @@ FILESYSTEM_FILTER_FLAGS="collector.filesystem.mount-points-exclude collector.fil
 # them (md0 + sda + sdb would draw the same I/O three times).
 DISK_EXCLUDE='^(loop|ram|zram|fd|sr)[0-9]+|^(dm-|md|nbd|drbd)[0-9]+|^(sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|mmcblk[0-9]+|nvme[0-9]+n[0-9]+)p?[0-9]+$'
 # filesystem: keep real mounts only (dev/proc/sys/run and container runtime
-# mounts are not node capacity).
-MOUNT_EXCLUDE='^/(dev|proc|sys|run|snap|var/lib/(docker|containers|lxcfs))($|/)'
+# mounts - docker, lxc rootfs filesystems, lxcfs - are not node capacity).
+MOUNT_EXCLUDE='^/(dev|proc|sys|run|snap|var/lib/(docker|containers|lxc|lxcfs))($|/)'
 
 die() {
     echo "error: $*" >&2

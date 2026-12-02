@@ -25,9 +25,10 @@ StandardError=journal
 # and the Xid reader (gpu_xid_*) needs the host's /dev/kmsg.
 # The exporter only reads /proc/<pid>/{cgroup,comm,stat,status} and /dev/kmsg
 # (non-blocking, new records only) and talks to NVML. It runs as root because
-# this unit does not drop privileges, not because NVML needs it: /dev/nvidia*
-# is 0666 and /dev/kmsg 0644 on Ubuntu 24.04 (0600 elsewhere - there only
-# root can read it, and gpu_xid_reader_up would stay 0 for anyone else).
+# Ubuntu sets kernel.dmesg_restrict=1, which makes /dev/kmsg unreadable for
+# any other user no matter what its mode is (0644 here); dropping privileges
+# would silently turn gpu_xid_reader_up into 0. The NVML device nodes are 0666
+# and would not need root on their own.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
