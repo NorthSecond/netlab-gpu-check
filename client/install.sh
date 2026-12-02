@@ -96,9 +96,6 @@ else
     systemctl enable gpu-exporter >/dev/null
     systemctl restart gpu-exporter
 fi
-if [ "${PORT}" != "9745" ]; then
-    sed -i "s|--port 9745|--port ${PORT}|" "${SERVICE_FILE}"
-fi
 
 # ---- Health check: do not report success if the exporter is not serving ----
 echo "==> Waiting for the exporter to serve metrics on :${PORT}"

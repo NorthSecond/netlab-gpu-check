@@ -6,7 +6,12 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-Type=simple
+# Type=notify + WatchdogSec: the exporter confirms start with READY=1 and
+# pings WATCHDOG=1 as long as its collection cycles keep finishing. A cycle
+# that never returns (NVML stuck in the driver) stops the pings, systemd kills
+# the process after WatchdogSec and Restart=always brings it back fresh.
+Type=notify
+WatchdogSec=90
 ExecStart=/opt/gpu-exporter/venv/bin/python /opt/gpu-exporter/exporter.py --port 9745
 # The exporter exits non-zero when NVML cannot be initialised, so a failing
 # driver ends up as a visible restart loop instead of a silently empty /metrics.
@@ -20,7 +25,9 @@ StandardError=journal
 # and the Xid reader (gpu_xid_*) needs the host's /dev/kmsg.
 # The exporter only reads /proc/<pid>/{cgroup,comm,stat,status} and /dev/kmsg
 # (non-blocking, new records only) and talks to NVML. It runs as root because
-# /dev/kmsg is 0600 root:root; without that permission gpu_xid_reader_up stays 0.
+# this unit does not drop privileges, not because NVML needs it: /dev/nvidia*
+# is 0666 and /dev/kmsg 0644 on Ubuntu 24.04 (0600 elsewhere - there only
+# root can read it, and gpu_xid_reader_up would stay 0 for anyone else).
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

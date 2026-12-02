@@ -4,7 +4,9 @@
 Runs the relay as a subprocess against a mock Feishu endpoint, so it exercises
 the real HTTP behaviour: message rendering, truncation, the optional 加签
 signature and keyword, error propagation (a Feishu rejection must surface as
-5xx so Grafana marks the notification failed) and multi-target fan-out.
+5xx so Grafana marks the notification failed), multi-target fan-out, and that
+malformed requests (bad Content-Length, oversized or non-object bodies) are
+rejected before anything reaches Feishu.
 
 No network access and no Feishu credentials required.
 """
@@ -157,6 +159,36 @@ def post(payload, path="/webhook"):
             return exc.code, raw
 
 
+def post_raw(content_length, body=b""):
+    """POST /webhook over a hand-built request so Content-Length can be malformed.
+
+    Returns (status, parsed-body) like post(); a missing/unreadable response is
+    reported as status 0 so the calling check fails instead of the suite crashing.
+    """
+    request = (
+        "POST /webhook HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: %s\r\n\r\n" % content_length
+    ).encode() + body
+    try:
+        with socket.create_connection(("127.0.0.1", RELAY_PORT), timeout=5) as s:
+            s.sendall(request)
+            data = b""
+            while True:  # relay speaks HTTP/1.0, so it closes after the response
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+    except OSError as exc:
+        return 0, {"reason": "no response: %s" % exc}
+    try:  # a crashed handler closes the socket without any response
+        head, _, response = data.partition(b"\r\n\r\n")
+        return int(head.split(b" ")[1]), json.loads(response.decode())
+    except (IndexError, ValueError):
+        return 0, {"reason": "empty or malformed response", "raw": data[:200].decode("utf-8", "replace")}
+
+
 GRAFANA_FIRING = {
     "receiver": "gpu-webhook",
     "status": "firing",
@@ -289,7 +321,32 @@ def main():
     check("未知路径 404", code == 404, str(code))
     code, _ = post(GRAFANA_FIRING)
     check("正常路径不受影响", code == 200, str(code))
-    stop(proc)
+
+    section("畸形请求必须被 400/413 拒绝且不触达飞书")
+    received.clear()
+
+    code, body = post_raw("abc")
+    check("Content-Length 非数字 -> 400",
+          code == 400 and "Content-Length" in body.get("reason", ""), "%s %s" % (code, body))
+    code, body = post_raw("-5")
+    check("Content-Length 为负 -> 400", code == 400, "%s %s" % (code, body))
+    # No body is sent at all: the relay must answer from the header alone, not
+    # wait for bytes that never come (a wrong implementation times out -> status 0).
+    code, body = post_raw((1 << 20) + 1)
+    check("Content-Length 超过 1 MiB -> 413 且不等待 body",
+          code == 413 and "1048576" in body.get("reason", ""), "%s %s" % (code, body))
+    for name, body in (("JSON 数组", b"[1,2,3]"), ("JSON 字符串", b'"x"')):
+        code, resp = post_raw(len(body), body)
+        check("%s -> 400（必须是 JSON object）" % name,
+              code == 400 and "JSON object" in resp.get("reason", ""), "%s %s" % (code, resp))
+    check("被拒绝的请求都未触达飞书", len(received) == 0, str(received))
+
+    code, _ = post(GRAFANA_FIRING)
+    check("relay 仍然存活且正常转发", code == 200 and len(received) == 1,
+          "%s received=%d" % (code, len(received)))
+    out = stop(proc)
+    check("畸形请求未在日志留下 Traceback", "Traceback" not in out, out[-400:])
+    received.clear()
 
     section("未配置机器人地址")
     proc = start_relay(FEISHU_WEBHOOK_URL="")

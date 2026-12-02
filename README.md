@@ -459,10 +459,12 @@ Prometheus 会在 1 分钟内热加载。两个文件的 `node` 标签要一致�
 
 几个刻意的取舍：
 
-- 「占卡空转」必须带 `gpu_up == 1`：掉卡后 exporter 保留最后一次的数值，不带这个
-  条件就会把掉卡误报成空转。这里必须用**过滤形式** `gpu_up == 1`，不能用
-  `gpu_up == bool 1`——后者对值为 0 的 series 也返回一条 series，而 `and` 只看标签
-  是否存在，掉卡的卡照样会被算成空转（`tests/monitoring` 里有专门的反向用例）。
+- 「占卡空转」必须带 `gpu_up == 1`：1.7 之前的 exporter 掉卡后会保留冻结的最后一次
+  数值，不带这个条件就会把掉卡误报成空转（1.7 起 exporter 会移除掉卡的动态 series，
+  这个条件仍然保留，规则不依赖 exporter 的清理行为）。这里必须用**过滤形式**
+  `gpu_up == 1`，不能用 `gpu_up == bool 1`——后者对值为 0 的 series 也返回一条 series，
+  而 `and` 只看标签是否存在，掉卡的卡照样会被算成空转（`tests/monitoring` 里有专门
+  的反向用例）。
 - 「Xid 事件」用**事件时间戳**而不是 `increase(gpu_xid_events_total[5m])`：counter 的
   series 由第一次事件创建、初值就是 1，窗口内没有 0 样本时 `increase()` 恒为 0，
   第一条 Xid 永远不会告警。时间戳口径还能在 5 分钟后自动恢复。
@@ -501,7 +503,7 @@ sudo systemctl daemon-reload
 | 指标 | 说明 |
 | --- | --- |
 | `gpu_info{gpu_index,uuid,name,memory_total}` | GPU 静态信息 |
-| `gpu_up{gpu_index}` | 该卡本轮是否被 NVML 看到（1/0），用于判断掉卡 |
+| `gpu_up{gpu_index}` | 该卡本轮是否被 NVML 看到（1/0），用于判断掉卡；掉卡后该卡的其余 series 会被移除，只留 `gpu_up=0` 和 `gpu_info` |
 | `gpu_utilization_percent` / `gpu_memory_utilization_percent` | 利用率 |
 | `gpu_memory_{used,free,total}_bytes` | 显存 |
 | `gpu_temperature_celsius` / `gpu_power_draw_watts` / `gpu_power_limit_watts` / `gpu_fan_speed_percent` | 温度/功耗/功耗上限/风扇（不支持的卡上该 series 不出现） |
@@ -535,7 +537,8 @@ Xid 只读 `/dev/kmsg` 且不回放启动前的历史，所以 exporter 重启�
 
 Xid 的读取前提与边界：
 
-- `/dev/kmsg` 是 `0600 root:root`，exporter 以 root 运行（systemd 默认）才读得到；
+- `/dev/kmsg` 的权限由发行版决定（Ubuntu 24.04 + 驱动 580 实测是 `0644 root:root`，
+  直接可读；个别环境是 `0600`，那时只有 root 才读得到——exporter 的 unit 目前没有降权）。
   读不到时 `gpu_xid_reader_up=0`，`GPU Xid Reader Down` 会告警，而不是静默不报。
 - 内核日志里的 BDF（如 `0000:3b:00.0`）会按 NVML 的 PCI bus id 映射成 `gpu_index`；
   映射不到的位置保留 `pci_bus_id`，`gpu_index="unknown"`，不会丢弃事件。
@@ -546,7 +549,9 @@ Xid 的读取前提与边界：
 
 采集周期 5s（Prometheus 抓取 20s），比抓取更频繁可避免每次抓到同一份旧快照。
 exporter 在 NVML 初始化失败时会**非 0 退出**，由 systemd 重试，而不是假装健康地
-返回空指标。
+返回空指标。采集循环跑在主线程：某个 NVML 调用卡住时 HTTP 仍会返回上一帧快照，
+所以 unit 用 `Type=notify` + `WatchdogSec=90`——只要周期还在完成就持续 ping，周期
+停了 systemd 就杀掉重启（"GPU Exporter Stale" 告警负责告诉你，看门狗负责自愈）。
 
 ## 9. 已废弃的配置
 
@@ -608,9 +613,9 @@ make test
 ```
 
 ```
-static        28 passed   配置/脚本语法、promtool、目标文件拆分、embedded 同步、密钥扫描
-relay         27 passed   Grafana -> 飞书 relay 的渲染/加签/关键词/错误/多目标
-exporter      76 passed   exporter 行为（mock NVML / 假 /proc / 假 kmsg，不需要 GPU）
+static        29 passed   配置/脚本语法、promtool、目标文件拆分、embedded 同步、密钥扫描
+relay         35 passed   Grafana -> 飞书 relay 的渲染/加签/关键词/错误/多目标/畸形请求
+exporter      80 passed   exporter 行为（mock NVML / 假 /proc / 假 kmsg / 看门狗，不需要 GPU）
 proxy         17 passed   nginx 前门：匿名被拦、登录放行、公开看板不受影响
 install       15 passed   client/install.sh 端到端（容器内假 GPU 节点）
 node-exporter 75 passed   client/install-node-exporter.sh（0.18.1/1.3.1/1.7.0 三档参数）

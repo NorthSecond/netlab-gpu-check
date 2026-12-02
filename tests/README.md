@@ -7,9 +7,9 @@ make test          # 或 ./tests/run-all.sh
 ```
 
 ```
-static        28 passed  配置/脚本语法、promtool、目标拆分、embedded 同步、密钥扫描
-relay         27 passed  Grafana -> 飞书 relay 的渲染/加签/关键词/错误/多目标
-exporter      76 passed  exporter 行为（mock NVML / 假 /proc / 假 kmsg，无需 GPU）
+static        29 passed  配置/脚本语法、promtool、目标拆分、embedded 同步、密钥扫描
+relay         35 passed  Grafana -> 飞书 relay 的渲染/加签/关键词/错误/多目标/畸形请求
+exporter      80 passed  exporter 行为（mock NVML / 假 /proc / 假 kmsg / 看门狗，无需 GPU）
 proxy         17 passed  nginx 前门：匿名被拦、登录放行、公开看板不受影响
 install       15 passed  client/install.sh 端到端（容器内假 GPU 节点）
 node-exporter 75 passed  client/install-node-exporter.sh（0.18.1/1.3.1/1.7.0 三档）
@@ -75,7 +75,9 @@ make test-relay
 - **旧指标名与标签必须全部保留**（看板依赖；这里用固定清单比对，不依赖 git 历史）
 - 自检指标 `gpu_count` / `gpu_up` / `gpu_exporter_last_success_timestamp_seconds` /
   `gpu_exporter_collect_errors_total`
-- 进程退出后 series 被移除；GPU 掉卡时 `gpu_up=0` 但 series 保留（曲线不断档）
+- 进程退出后 series 被移除；GPU 掉卡时 `gpu_up=0`、`gpu_info` 保留、其余 series 移除，
+  卡回来后 violation counter 以累计值重新发布
+- systemd 看门狗：采集周期正常时持续 ping，周期停滞后停止 ping
 - 可选指标不支持时只移除该 series，不影响同卡其它指标，也不留陈旧值
 - 不支持查询的日志只报一次（不刷 journal）
 - SIGTERM 退出码 0；NVML 初始化失败退出码 1（旧版会"装健康"）

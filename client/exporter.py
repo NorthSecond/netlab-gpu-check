@@ -4,14 +4,19 @@
 Design goals:
   * No config file, no on-disk state - everything is discovered from NVML and
     /proc, and process identities are re-derived on every collection cycle.
-  * Metrics are collected by a background thread; prometheus_client serves them.
+  * The collection loop runs in the main thread and prometheus_client's HTTP
+    server in a daemon thread. A cycle that never finishes therefore keeps
+    serving the last snapshot, which is why the exporter also pings the
+    systemd watchdog while cycles keep completing (see gpu-exporter.service).
   * ``/metrics`` must never expose a partial/empty process list while a
     collection cycle is in flight, so the ``gpu_process_*`` and
     ``gpu_container_*`` series are maintained by diffing (add/update + remove
     stale) instead of ``clear()`` + repopulate.
   * Optional telemetry is isolated per metric and per GPU: an unsupported NVML
     query removes that series only (a gap is the honest signal) and never takes
-    the rest of the GPU's metrics down with it.
+    the rest of the GPU's metrics down with it. A GPU that disappears from NVML
+    is treated the same way: it keeps ``gpu_up=0`` and ``gpu_info`` and loses
+    every other series, so no dashboard shows a frozen last reading.
   * Fail loudly: if NVML cannot be initialised the process exits non-zero so
     systemd restarts it, instead of serving an empty-but-"healthy" endpoint.
 """
@@ -21,6 +26,7 @@ import errno
 import os
 import re
 import signal
+import socket
 import sys
 import threading
 import time
@@ -37,7 +43,7 @@ INTERVAL = 5
 # Bumped by every release that changes the metric surface. Exposed as
 # ``gpu_exporter_build_info{version=...}`` so "does this node run the new
 # exporter?" is one query instead of an SSH session.
-EXPORTER_VERSION = "1.6.0"
+EXPORTER_VERSION = "1.7.0"
 
 # /proc in production; the tests point this at a fixture directory so PID
 # reuse, container moves and process exit can be scripted without a GPU.
@@ -272,15 +278,35 @@ def warn_once(key, msg):
     log(msg)
 
 
+_throttled = {}
+# Recoverable errors (a GPU that comes and goes) are logged at most this often
+# per key, so a fault that lasts for hours stays visible in the journal without
+# a line every collection cycle.
+THROTTLE_SECONDS = 300
+
+
+def warn_throttled(key, msg):
+    """Log a recoverable error at most once per THROTTLE_SECONDS per key."""
+    now = time.monotonic()
+    last = _throttled.get(key)
+    if last is not None and now - last < THROTTLE_SECONDS:
+        return
+    _throttled[key] = now
+    log(msg)
+
+
 def pid_to_container(pid: int):
-    """Map a PID to its LXC/Docker container name via cgroup, if any."""
+    """Return the LXC container a PID belongs to, or None for anything else.
+
+    Only LXC is resolved (``lxc.payload.<name>`` / ``lxc.monitor.<name>`` in
+    the cgroup path). Docker and containerd cgroups carry a container id, not
+    a name, so those processes are attributed to ``host`` by the caller.
+    """
     try:
         with open("%s/%d/cgroup" % (PROC_ROOT, pid), "r") as f:
             content = f.read()
     except OSError:
         return None
-    # LXC:      lxc.payload.<name> / lxc.monitor.<name>
-    # Docker:   docker-<id>.scope / cri-containerd-<id>.scope
     m = re.search(r"lxc\.(?:payload|monitor)\.([A-Za-z0-9_-]+)", content)
     if m:
         return m.group(1)
@@ -371,11 +397,18 @@ class _ProcessCycle:
         self.processes = {}
         self.container_memory = {}
         self.container_gpus = {}
+        # pid -> (container, command), resolved once per cycle: a process on
+        # eight GPUs must not read /proc eight times.
+        self._meta = {}
 
     def add(self, gpu_index, proc):
-        container = pid_to_container(proc.pid) or "host"
+        meta = self._meta.get(proc.pid)
+        if meta is None:
+            meta = (pid_to_container(proc.pid) or "host", read_comm(proc.pid))
+            self._meta[proc.pid] = meta
+        container, command = meta
         pid = str(proc.pid)
-        self.info[(gpu_index, pid, container, read_comm(proc.pid))] = 1
+        self.info[(gpu_index, pid, container, command)] = 1
         self.container_gpus.setdefault(container, set()).add(gpu_index)
         # usedGpuMemory is None on some drivers (e.g. WDDM) and for processes
         # whose accounting is not exposed; never publish None as a metric.
@@ -727,12 +760,41 @@ def poll_xid():
         )
 
 
+# Everything published per GPU that would otherwise freeze at its last value
+# when the GPU disappears; gpu_info and gpu_up are deliberately not in here.
+_PER_GPU_GAUGES = (
+    gpu_utilization_percent,
+    gpu_memory_utilization_percent,
+    gpu_memory_used_bytes,
+    gpu_memory_free_bytes,
+    gpu_memory_total_bytes,
+    gpu_temperature_celsius,
+    gpu_power_draw_watts,
+    gpu_power_limit_watts,
+    gpu_fan_speed_percent,
+    gpu_clock_sm_mhz,
+    gpu_clock_memory_mhz,
+    gpu_performance_state,
+)
+
+
+def _forget_gpu(idx):
+    """Drop every dynamic series of a GPU that vanished from NVML."""
+    for metric in _PER_GPU_GAUGES:
+        _drop(metric, idx)
+    for _reason, _const in _VIOLATION_REASONS:
+        _drop(gpu_violation_seconds_total, idx, _reason)
+        # When the GPU returns its violation counter is a new series again, so
+        # the first sighting must publish the cumulative value, not a delta.
+        _violation_state.pop((idx, _reason), None)
+
+
 def collect_metrics():
     """Run one NVML collection cycle. Returns True when it completed."""
     try:
         count = pynvml.nvmlDeviceGetCount()
     except pynvml.NVMLError as e:
-        log("nvmlDeviceGetCount failed: %s" % e)
+        warn_throttled("count", "nvmlDeviceGetCount failed: %s" % e)
         return False
 
     gpu_count_metric.set(count)
@@ -747,7 +809,10 @@ def collect_metrics():
             handle = pynvml.nvmlDeviceGetHandleByIndex(i)
         except pynvml.NVMLError as e:
             if not isinstance(e, pynvml.NVMLError_NotSupported):
-                log("nvmlDeviceGetHandleByIndex(%d) failed: %s" % (i, e))
+                warn_throttled(
+                    ("handle", i),
+                    "nvmlDeviceGetHandleByIndex(%d) failed: %s" % (i, e),
+                )
             else:
                 warn_once(
                     ("handle", i), "GPU %d handle unavailable: %s" % (i, e)
@@ -760,7 +825,7 @@ def collect_metrics():
             mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
             util = pynvml.nvmlDeviceGetUtilizationRates(handle)
         except pynvml.NVMLError as e:
-            log("GPU %d basic metrics failed: %s" % (i, e))
+            warn_throttled(("basic", i), "GPU %d basic metrics failed: %s" % (i, e))
             continue
 
         present.add(idx)
@@ -857,42 +922,93 @@ def collect_metrics():
                 "GPU %d performance state unavailable: %s" % (i, e),
             )
 
-        _collect_violation_seconds(handle, i)
-        _collect_processes(handle, i, cycle)
+        _collect_violation_seconds(handle, idx)
+        _collect_processes(handle, idx, cycle)
 
-    # Flag GPUs that used to be visible but are gone now. Series are kept
-    # (so time ranges stay continuous) but gpu_up drops to 0.
+    # A GPU NVML no longer sees keeps gpu_up (now 0) and gpu_info and loses
+    # everything else, so no dashboard shows a frozen last reading.
     for idx in _known_gpu_indexes - present:
         gpu_up.labels(gpu_index=idx).set(0)
+        _forget_gpu(idx)
 
     _publish_process_metrics(cycle, time.monotonic())
     return True
 
 
+# Monotonic time at which the last collection cycle finished, whatever its
+# outcome. The watchdog thread only vouches for the process while this is fresh.
+_last_cycle_finished = time.monotonic()
+
+
 def collect_once():
     """One full cycle: NVML plus the kernel-log reader, with isolated failures."""
+    global _last_cycle_finished
     started = time.monotonic()
     ok = False
     try:
         ok = collect_metrics()
     except Exception as e:  # noqa: BLE001 - keep the exporter alive
-        log("collect_metrics failed: %s" % e)
+        warn_throttled("collect", "collect_metrics failed: %s" % e)
     finally:
         try:
             poll_xid()
         except Exception as e:  # noqa: BLE001 - Xid must not break collection
-            log("xid reader failed: %s" % e)
+            warn_throttled("xid", "xid reader failed: %s" % e)
             gpu_xid_reader_up.set(0)
         # Updated for failed cycles too, and *after* the Xid read so the gauge
         # covers the whole cycle. A cycle that never finishes cannot update it,
-        # which is what the "last success" metric is there for.
+        # which is what the "last success" metric and the watchdog are for.
         gpu_exporter_collect_duration_seconds.set(time.monotonic() - started)
+        _last_cycle_finished = time.monotonic()
 
     if ok:
         gpu_exporter_last_success_timestamp_seconds.set(time.time())
     else:
         gpu_exporter_collect_errors_total.inc()
     return ok
+
+
+def _sd_notify(state):
+    """Send one notification to systemd (READY=1 / WATCHDOG=1).
+
+    A no-op without NOTIFY_SOCKET, i.e. whenever the exporter is started by
+    hand or under a unit that is not Type=notify.
+    """
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
+    try:
+        if address.startswith("@"):
+            address = "\0" + address[1:]  # abstract namespace socket
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.connect(address)
+            sock.sendall(state.encode("ascii"))
+    except OSError as e:
+        warn_once(("sd_notify", state), "cannot reach systemd (%s): %s" % (state, e))
+
+
+def _start_watchdog():
+    """Ping systemd's watchdog while - and only while - collection finishes.
+
+    The ping thread keeps running when the main thread is stuck inside an NVML
+    call, but it stops vouching for the process once cycles stop completing, so
+    systemd (WatchdogSec in the unit) kills and restarts a wedged exporter.
+    """
+    try:
+        microseconds = int(os.environ.get("WATCHDOG_USEC") or 0)
+    except ValueError:
+        microseconds = 0
+    if microseconds <= 0:
+        return
+    period = max(1.0, microseconds / 2e6)
+
+    def ping():
+        while not _shutdown.wait(period):
+            if time.monotonic() - _last_cycle_finished < 2 * period:
+                _sd_notify("WATCHDOG=1")
+
+    threading.Thread(target=ping, name="watchdog", daemon=True).start()
+    log("systemd watchdog enabled: ping every %.0fs" % period)
 
 
 def init_nvml(attempts=5, delay=6.0):
@@ -955,14 +1071,17 @@ def main(argv=None):
     gpu_xid_reader_errors_total.inc(0)
     _xid_reader = KmsgXidReader(args.xid_kmsg)
 
+    # Collect before serving: if the first cycle never finishes, the port never
+    # opens and Prometheus reports the target down instead of an empty scrape.
+    collect_once()
     start_http_server(args.port, addr=args.addr)
     log(
         "GPU exporter %s listening on %s:%d (collect interval %ds, xid source %s)"
         % (EXPORTER_VERSION, args.addr, args.port, args.interval, args.xid_kmsg)
     )
+    _sd_notify("READY=1")
+    _start_watchdog()
 
-    # Collect once before serving so the first scrape is never empty.
-    collect_once()
     while not _shutdown.wait(args.interval):
         collect_once()
 

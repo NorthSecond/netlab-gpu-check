@@ -30,7 +30,9 @@ MAX_ALERTS_PER_MSG   Default 8; the rest are summarised.
 
 Endpoints
 ---------
-POST /webhook   Grafana contact point target.
+POST /webhook   Grafana contact point target. The body must be a JSON object of
+                at most MAX_BODY_BYTES; anything else is answered 400/413 and is
+                never forwarded to Feishu.
 GET  /healthz   Liveness probe (200 when at least one bot URL is configured).
 """
 
@@ -50,6 +52,9 @@ HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "10"))
 MAX_ALERTS_PER_MSG = int(os.environ.get("MAX_ALERTS_PER_MSG", "8"))
 # Feishu rejects very long text messages; keep well below the limit.
 MAX_TEXT_CHARS = 3000
+# Largest request body we are willing to read; checked before reading so a caller
+# cannot make us buffer an arbitrary amount of data.
+MAX_BODY_BYTES = 1 << 20
 
 
 def _split(value):
@@ -213,12 +218,25 @@ class Handler(BaseHTTPRequestHandler):
             self._respond(404, {"ok": False, "reason": "not found"})
             return
 
-        length = int(self.headers.get("Content-Length") or 0)
+        length_header = (self.headers.get("Content-Length") or "").strip()
+        if length_header:
+            # isdigit() alone also accepts e.g. "²", which int() then rejects.
+            if not (length_header.isascii() and length_header.isdigit()):
+                self._respond(400, {"ok": False, "reason": "invalid Content-Length: %r" % length_header})
+                return
+            if int(length_header) > MAX_BODY_BYTES:
+                # Do not read the body; it is discarded when the connection closes.
+                self._respond(413, {"ok": False, "reason": "body exceeds %d bytes" % MAX_BODY_BYTES})
+                return
+        length = int(length_header or 0)
         raw = self.rfile.read(length) if length else b"{}"
         try:
             payload = json.loads(raw or b"{}")
         except ValueError as exc:
             self._respond(400, {"ok": False, "reason": "invalid json: %s" % exc})
+            return
+        if not isinstance(payload, dict):
+            self._respond(400, {"ok": False, "reason": "payload must be a JSON object"})
             return
 
         targets = load_targets()

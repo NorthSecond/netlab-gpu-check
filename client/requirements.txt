@@ -1,5 +1,7 @@
-# Python dependencies for the GPU exporter.
-# Kept in a file (instead of inline pip args) so the installed version is
-# reproducible and so remote-install.sh can never drift from install.sh again.
-nvidia-ml-py>=12.560.30,<13
-prometheus_client>=0.20,<1
+# Python dependencies for the GPU exporter, pinned to exact versions so every
+# node runs the same bindings (with a version range the nodes drifted apart,
+# and the cycle had to be made tolerant of bindings lacking newer NVML calls).
+# install.sh records what it actually installed in requirements.lock next to
+# the venv, for auditing.
+nvidia-ml-py==12.570.86
+prometheus_client==0.26.0

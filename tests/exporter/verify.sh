@@ -144,7 +144,7 @@ done
 check "gpu_count=2" "$(val "$M1" gpu_count)" "2.0"
 check "gpu_up 全为 1" "$(printf '%s\n' "$M1" | grep '^gpu_up{' | awk '{print $2}' | sort -u | tr '\n' ',')" "1.0,"
 check "进程数 (GPU0:1 + GPU1:2)" "$(cnt "$M1" 'gpu_process_memory_bytes{')" "3"
-check "build_info 存在且为 1" "$(val "$M1" 'gpu_exporter_build_info{version="1.6.0"}')" "1.0"
+check "build_info 存在且为 1" "$(val "$M1" 'gpu_exporter_build_info{version="1.7.0"}')" "1.0"
 check "build_info 版本非空" "$(printf '%s\n' "$M1" | grep -c '^gpu_exporter_build_info{version="[^"]\+"} 1.0')" "1"
 check "collect_duration 非负" "$(val "$M1" gpu_exporter_collect_duration_seconds | awk '$1 >= 0 {print "ok"}')" "ok"
 
@@ -186,7 +186,7 @@ check "退出的 pid200 无进程指标" "$(cnt "$M2" 'gpu_process_info{')" "1"
 check "容器 ctr-b 已清理" "$(cnt "$M2" 'gpu_container_processes{container="ctr-b"}')" "0"
 check "容器 ctr-a 占卡数降为 1" "$(val "$M2" 'gpu_container_gpus{container="ctr-a"}')" "1.0"
 
-section "GPU 掉卡：gpu_up 置 0，series 保留（曲线不断档）"
+section "GPU 掉卡：gpu_up 置 0，gpu_info 保留，其余 series 移除（留空档而不是冻结值）"
 write_scenario <<'JSON'
 {"gpus":[
  {"name":"Tesla P4","uuid":"GPU-aaa","mem_total":8589934592,"mem_used":0,"procs":[]}
@@ -198,6 +198,10 @@ check "gpu_count=1" "$(val "$M3" gpu_count)" "1.0"
 check "gpu_up{0}=1" "$(upv "$M3" 0)" "1.0"
 check "gpu_up{1}=0" "$(upv "$M3" 1)" "0.0"
 check "掉卡 GPU 的 gpu_info 仍保留" "$(cnt "$M3" 'gpu_info{')" "2"
+check "掉卡 GPU 的利用率 series 已移除" "$(cnt "$M3" 'gpu_utilization_percent{gpu_index="1"}')" "0"
+check "掉卡 GPU 的显存 series 已移除" "$(cnt "$M3" 'gpu_memory_used_bytes{gpu_index="1"}')" "0"
+check "掉卡 GPU 的 violation series 已移除" "$(cnt "$M3" 'gpu_violation_seconds_total{gpu_index="1"')" "0"
+check "在用 GPU 的 series 不受影响" "$(cnt "$M3" 'gpu_utilization_percent{gpu_index="0"}')" "1"
 
 section "可选指标失败不影响同卡其它指标，且不保留陈旧值"
 write_scenario <<'JSON'

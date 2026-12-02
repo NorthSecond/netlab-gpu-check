@@ -435,5 +435,103 @@ finally:
     for name, fn in saved.items():
         setattr(pynvml, name, fn)
 
+# --------------------------------------------------------------------------- #
+# 10. a GPU that vanishes keeps gpu_up/gpu_info and loses everything else
+# --------------------------------------------------------------------------- #
+print("\n== 掉卡：gpu_up/gpu_info 保留，其余 series 移除，回来后 violation 重新基线")
+
+two_gpus = [
+    {"name": "Mock", "uuid": "GPU-a", "bus_id": "0000:3b:00.0", "mem_used": 1024,
+     "violation": {"thermal_ns": 5000000000}},
+    {"name": "Mock", "uuid": "GPU-b", "bus_id": "0000:3c:00.0", "mem_used": 2048,
+     "violation": {"thermal_ns": 50000000000}},
+]
+scenario({"gpus": two_gpus})
+exporter.collect_once()
+values = samples()
+check_true("掉卡前 GPU1 有利用率 series",
+           'gpu_utilization_percent{gpu_index="1"}' in values, "missing")
+check("掉卡前 GPU1 violation 是累计值",
+      values.get('gpu_violation_seconds_total{gpu_index="1",reason="thermal"}'), "50.0")
+
+scenario({"gpus": two_gpus[:1]})
+exporter.collect_once()
+values = samples()
+check("掉卡后 gpu_up{1}=0", values.get('gpu_up{gpu_index="1"}'), "0.0")
+check("掉卡后 gpu_info 保留",
+      [k for k in values if k.startswith('gpu_info{gpu_index="1",')],
+      ['gpu_info{gpu_index="1",memory_total="8589934592",name="Mock",uuid="GPU-b"}'])
+check("掉卡后 GPU1 利用率 series 已移除",
+      [k for k in values if k.startswith('gpu_utilization_percent{gpu_index="1"}')], [])
+check("掉卡后 GPU1 显存 series 已移除",
+      [k for k in values if k.startswith('gpu_memory_used_bytes{gpu_index="1"}')], [])
+check("掉卡后 GPU1 violation series 已移除",
+      [k for k in values if k.startswith('gpu_violation_seconds_total{gpu_index="1"}')], [])
+check("在用 GPU 的 series 不受影响", 'gpu_utilization_percent{gpu_index="0"}' in values, True)
+
+# The card is back and its driver counter still reads 50 s: the new series must
+# start from that cumulative value, not from a delta against the old baseline.
+scenario({"gpus": two_gpus})
+exporter.collect_once()
+values = samples()
+check("回来后 gpu_up{1}=1", values.get('gpu_up{gpu_index="1"}'), "1.0")
+check("回来后 violation 以累计值重新发布",
+      values.get('gpu_violation_seconds_total{gpu_index="1",reason="thermal"}'), "50.0")
+check("GPU0 的 violation 不受影响",
+      values.get('gpu_violation_seconds_total{gpu_index="0",reason="thermal"}'), "5.0")
+
+# --------------------------------------------------------------------------- #
+# 11. systemd watchdog: pings continue only while cycles keep finishing
+# --------------------------------------------------------------------------- #
+print("\n== systemd 看门狗：周期正常时持续 ping，周期停滞后停止 ping")
+import socket  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+notify = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+notify.bind(os.path.join(WORK_DIR, "notify.sock"))
+notify.settimeout(0.5)
+os.environ["NOTIFY_SOCKET"] = os.path.join(WORK_DIR, "notify.sock")
+os.environ["WATCHDOG_USEC"] = "2000000"  # 2 s watchdog -> 1 s ping period
+
+
+def pings(seconds):
+    """Everything the watchdog sends during the next ``seconds``."""
+    got = []
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            got.append(notify.recv(64).decode())
+        except socket.timeout:
+            continue
+    return got
+
+
+try:
+    exporter._sd_notify("READY=1")
+    check("sd_notify 原样送达 systemd 的 socket", notify.recv(64).decode(), "READY=1")
+
+    # The real main loop refreshes _last_cycle_finished after every cycle.
+    stop_refresh = threading.Event()
+
+    def refresh():
+        while not stop_refresh.wait(0.3):
+            exporter._last_cycle_finished = time.monotonic()
+
+    threading.Thread(target=refresh, daemon=True).start()
+    exporter._last_cycle_finished = time.monotonic()
+    exporter._start_watchdog()
+    check_true("周期正常时持续收到 WATCHDOG=1",
+               pings(2.3).count("WATCHDOG=1") >= 2, "fewer than 2 pings")
+
+    stop_refresh.set()  # the collection loop stopped finishing cycles
+    exporter._last_cycle_finished = time.monotonic() - 60
+    check("周期停滞后不再 ping", pings(2.3), [])
+finally:
+    exporter._shutdown.set()  # stops the ping thread
+    os.environ.pop("WATCHDOG_USEC", None)
+    os.environ.pop("NOTIFY_SOCKET", None)
+    notify.close()
+
 print("\nunit: %d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
