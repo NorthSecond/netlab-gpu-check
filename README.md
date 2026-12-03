@@ -91,7 +91,7 @@ $EDITOR server/.env                        # 填 Grafana 管理员密码（必�
 | `server/grafana/folder-acl.json` | Admin 目录的期望权限（匿名不可见） | ✅ |
 | `server/grafana/folder-acl.py` | 把上面的权限对齐到 Grafana DB 的幂等作业 | ✅ |
 
-## 1. 配置飞书告警推送
+## 1. 配置告警推送（飞书 / 企业微信）
 
 > ⚠️ **2026-06-30 起飞书旧接口已下线**：`https://www.feishu.cn/flow/api/trigger-webhook/...`
 > （飞书机器人助手 / BotBuilder 触发器）现在一律返回 **HTTP 403 `服务已下线`**。
@@ -140,6 +140,20 @@ print('sent')"
 # 没收到消息就看 relay 日志，里面会原样打印飞书的拒绝原因
 docker logs --tail 20 feishu-relay
 ```
+
+### 企业微信（WeCom）
+
+企微群机器人也走同一个 relay。群机器人 Webhook 形如
+`https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxxxxx`，填进 `server/.env`：
+
+```bash
+WECOM_WEBHOOK_URL=https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxxxxx
+# 多个群用逗号分隔；企微不需要加签密钥或关键词
+```
+
+然后 `cd server && docker compose up -d feishu-relay`。飞书和企微可以同时配置，relay 会分别投递；
+企微文本按官方限制截断到 **2048 个 UTF-8 字节**（不是 2048 个字符），返回的 `errcode` 非 0
+会被记为投递失败并写进 relay 日志。
 
 为什么需要 relay：飞书自定义机器人只接受
 
@@ -433,7 +447,7 @@ Prometheus 会在 1 分钟内热加载。两个文件的 `node` 标签要一致�
 }
 ```
 
-**feishu-relay → 飞书**：relay 把上面的载荷渲染成飞书自定义机器人的信封：
+**feishu-relay → 飞书 / 企微**：relay 把上面的载荷渲染成对应机器人的信封：
 
 ```json
 {
@@ -448,7 +462,8 @@ Prometheus 会在 1 分钟内热加载。两个文件的 `node` 标签要一致�
 
 - 每次最多展开 8 条告警，其余汇总成"另有 N 条告警未展开"
 - 超长消息截断到 3000 字符（飞书对文本长度有限制）
-- `timestamp`/`sign` 仅在配置了 `FEISHU_SIGN_SECRET` 时出现
+- `timestamp`/`sign` 仅在配置了 `FEISHU_SIGN_SECRET` 时出现；企微不使用这两个字段
+- 企微信封为 `{"msgtype":"text","text":{"content":"..."}}`，并按 2048 个 UTF-8 字节截断
 - 需要改文案/排版，直接改 `server/feishu-relay/relay.py` 里的 `render_message()`
 
 ## 7. 告警规则
@@ -603,7 +618,7 @@ docker logs --tail 50 feishu-relay
 | 日志特征 | 原因 | 处理 |
 | --- | --- | --- |
 | `webhook response status 403 Forbidden` + 飞书返回 `服务已下线` | 还在用飞书 BotBuilder 触发器（2026-06-30 已下线） | 换成群自定义机器人，按第 1 节迁移 |
-| relay 返回 `500 ... FEISHU_WEBHOOK_URL is empty` | `.env` 没填机器人地址 | 填 `FEISHU_WEBHOOK_URL` 后 `docker compose up -d feishu-relay` |
+| relay 返回 `500 ... no webhook URL is configured` | `.env` 没填机器人地址 | 填 `FEISHU_WEBHOOK_URL` 或 `WECOM_WEBHOOK_URL` 后 `docker compose up -d feishu-relay` |
 | relay 返回 `502 ... feishu code=19021 sign match fail` | 机器人开了「签名校验」但密钥不对/没配 | 填 `FEISHU_SIGN_SECRET`（与 URL 顺序对应） |
 | relay 返回 `502 ... feishu code=19024` 之类 | 消息里缺少「自定义关键词」 | 填 `FEISHU_KEYWORD` |
 | relay 返回 `502 ... connection refused/timeout` | relay 出不了网 | 检查服务器到 `open.feishu.cn:443` 的出网/DNS |
@@ -637,7 +652,7 @@ make test
 
 ```
 static        29 passed   配置/脚本语法、promtool、目标文件拆分、embedded 同步、密钥扫描
-relay         35 passed   Grafana -> 飞书 relay 的渲染/加签/关键词/错误/多目标/畸形请求
+relay         47 passed   Grafana -> 飞书/企微 relay 的渲染/加签/关键词/错误/多目标/畸形请求
 exporter      80 passed   exporter 行为（mock NVML / 假 /proc / 假 kmsg / 看门狗，不需要 GPU）
 proxy         17 passed   nginx 前门：匿名被拦、登录放行、公开看板不受影响
 install       25 passed   client/install.sh 端到端（容器内假 GPU 节点）

@@ -107,6 +107,8 @@ services:
       - FEISHU_WEBHOOK_URL=${FEISHU_WEBHOOK_URL:-}
       - FEISHU_SIGN_SECRET=${FEISHU_SIGN_SECRET:-}
       - FEISHU_KEYWORD=${FEISHU_KEYWORD:-}
+      # 企业微信群机器人（可选，与飞书互不影响，可同时配置）
+      - WECOM_WEBHOOK_URL=${WECOM_WEBHOOK_URL:-}
       - TZ=${TZ:-Asia/Shanghai}
     healthcheck:
       # /healthz answers 503 until FEISHU_WEBHOOK_URL is set. That is a broken

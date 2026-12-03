@@ -8,7 +8,7 @@ make test          # 或 ./tests/run-all.sh
 
 ```
 static        29 passed  配置/脚本语法、promtool、目标拆分、embedded 同步、密钥扫描
-relay         35 passed  Grafana -> 飞书 relay 的渲染/加签/关键词/错误/多目标/畸形请求
+relay         47 passed  Grafana -> 飞书/企微 relay 的渲染/加签/关键词/错误/多目标/畸形请求
 exporter      80 passed  exporter 行为（mock NVML / 假 /proc / 假 kmsg / 看门狗，无需 GPU）
 proxy         17 passed  nginx 前门：匿名被拦、登录放行、公开看板不受影响
 install       25 passed  client/install.sh 端到端（容器内假 GPU 节点）

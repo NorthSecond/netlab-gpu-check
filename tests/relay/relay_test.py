@@ -68,7 +68,12 @@ class MockFeishu(BaseHTTPRequestHandler):
         except ValueError:
             received.append({"__raw__": body.decode("utf-8", "replace")})
 
-        if FEISHU_MODE["mode"] == "reject":
+        if self.path.startswith("/cgi-bin/webhook/send"):
+            rejected = FEISHU_MODE["mode"] == "wecom_reject"
+            payload = json.dumps({"errcode": 93000 if rejected else 0,
+                                  "errmsg": "invalid webhook" if rejected else "ok"}).encode()
+            self.send_response(200)
+        elif FEISHU_MODE["mode"] == "reject":
             payload = json.dumps({"code": 19021, "msg": "sign match fail"}).encode()
             self.send_response(200)
         elif FEISHU_MODE["mode"] == "http500":
@@ -378,7 +383,39 @@ def main():
     check("两目标都成功 -> 200", code == 200, str(code))
     check("各收到 1 条", len(received) == 2, str(len(received)))
     out = stop(proc)
-    check("启动日志报告目标数", "2 Feishu target(s)" in out, out[:160])
+    check("启动日志报告目标数", "2 target(s)" in out and "'feishu': 2" in out, out[:160])
+
+    section("企业微信（WeCom）")
+    received.clear()
+    wecom = "http://127.0.0.1:%d/cgi-bin/webhook/send?key=test" % FEISHU_PORT
+    proc = start_relay(FEISHU_WEBHOOK_URL="", WECOM_WEBHOOK_URL=wecom)
+    code, body = post(GRAFANA_FIRING)
+    check("企微转发返回 200", code == 200, str(body))
+    check("企微收到 1 条", len(received) == 1, str(len(received)))
+    msg = received[0]
+    check("msgtype 为 text", msg.get("msgtype") == "text", str(list(msg)))
+    check("企微信封是 text.content", "content" in msg.get("text", {}), str(msg))
+    check("不是飞书信封", "msg_type" not in msg and "content" not in msg, str(list(msg)))
+    text = msg["text"]["content"]
+    check("含告警标题和节点", "GPU Node Down" in text and "S12" in text, text[:100])
+
+    huge = clone(GRAFANA_FIRING)
+    huge["alerts"][0]["annotations"]["description"] = "显存" * 3000
+    code, _ = post(huge)
+    check("超长企微消息仍返回 200", code == 200, str(code))
+    text = received[-1]["text"]["content"]
+    check("企微文本不超过 2048 个 UTF-8 字节", len(text.encode("utf-8")) <= 2048,
+          str(len(text.encode("utf-8"))))
+    check("企微截断保留提示且不切断汉字", text.endswith("（已截断）"), text[-30:])
+
+    FEISHU_MODE["mode"] = "wecom_reject"
+    code, body = post(GRAFANA_FIRING)
+    check("企微 errcode!=0 -> relay 502", code == 502, str(code))
+    check("企微拒绝原因透传", "invalid webhook" in json.dumps(body), str(body))
+    FEISHU_MODE["mode"] = "ok"
+    out = stop(proc)
+    check("启动日志包含企微目标", "'wecom': 1" in out, out[:160])
+    received.clear()
 
     feishu.shutdown()
     print("\nrelay: %d passed, %d failed, %d skipped" % (PASS, FAIL, SKIP))
