@@ -96,6 +96,10 @@ groups:
       # 告警 3: 占卡空转（有显存占用但几乎不计算）
       # 必须带 gpu_up == 1：1.7 之前的 exporter 掉卡后会保留冻结的旧值，
       # 不带这个条件就会把掉卡误报成空转。
+      # 利用率用 < bool 5，让后面的 >0 阈值收到 1；显存必须用过滤形式
+      # > 4e9 而不是 > bool 4e9：bool 会对低显存的卡也返回一条 0 值 series，
+      # 而 and 只看 series 是否存在，会把低利用率但低显存的卡误报成空转。
+      # gpu_up 同样用过滤形式 == 1，不能用 == bool 1。
       # 注意用过滤形式 `gpu_up == 1`（只保留值为 1 的 series），不能用
       # `gpu_up == bool 1`：后者对值为 0 的 series 也返回一个 series，and 只看
       # 标签是否存在，掉卡的卡照样会被保留。
@@ -110,7 +114,7 @@ groups:
               to: 0
             datasourceUid: prometheus
             model:
-              expr: '(avg_over_time(gpu_utilization_percent[10m]) < bool 5) and (avg_over_time(gpu_memory_used_bytes[10m]) > bool 4e9) and on (instance, job, node, gpu_index) (gpu_up == 1)'
+              expr: '(avg_over_time(gpu_utilization_percent[10m]) < bool 5) and (avg_over_time(gpu_memory_used_bytes[10m]) > 4e9) and on (instance, job, node, gpu_index) (gpu_up == 1)'
               refId: A
               instant: true
           - refId: B

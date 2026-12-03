@@ -456,6 +456,8 @@ def _expect(eval_time, alertname, labels):
 def promtool_cases():
     """Synthetic-series cases: (name, input_series, alert_rule_test)."""
     gpu0 = GPU_LABELS % "0"
+    gpu3 = GPU_LABELS % "3"
+    gpu4 = GPU_LABELS % "4"
     gpu5 = GPU_LABELS % "5"
     gpu6 = GPU_LABELS % "6"
     xid_labels = 'gpu_index="0",pci_bus_id="0000:3b:00.0",xid="79",kind="xid"'
@@ -585,6 +587,26 @@ def promtool_cases():
             [_expect("35m", "gpu-idle-holding-lock",
                      {"severity": "warning", "gpu_index": "5", "instance": "fake01:9745",
                       "job": "gpu-nodes", "node": "fake01"})],
+        ),
+        (
+            # bool 比较会让低显存的 series 也以 0 值留在 and 结果里；
+            # 这条用例就是防止把“显存 >4GB”误写成 > bool 4e9。
+            "占卡空转：低利用率但只有 0.5 GiB 显存不触发",
+            [
+                _series("gpu_utilization_percent", gpu4, "0+0x40"),
+                _series("gpu_memory_used_bytes", gpu4, "536870912+0x40"),
+                _series("gpu_up", gpu4, "1+0x40"),
+            ],
+            [_expect("35m", "gpu-idle-holding-lock", None)],
+        ),
+        (
+            "占卡空转：高利用率 + 高显存不触发",
+            [
+                _series("gpu_utilization_percent", gpu3, "90+0x40"),
+                _series("gpu_memory_used_bytes", gpu3, idle_mem + "+0x40"),
+                _series("gpu_up", gpu3, "1+0x40"),
+            ],
+            [_expect("35m", "gpu-idle-holding-lock", None)],
         ),
         (
             "占卡空转：掉卡（gpu_up==0）时旧值再像空转也不触发",
@@ -754,7 +776,7 @@ def check_promtool_rules(rules):
                     override={
                         "gpu-idle-holding-lock": (
                             "(avg_over_time(gpu_utilization_percent[10m]) < bool 5)"
-                            " and (avg_over_time(gpu_memory_used_bytes[10m]) > bool 4e9)"
+                            " and (avg_over_time(gpu_memory_used_bytes[10m]) > 4e9)"
                             " and on (instance, job, node, gpu_index) (gpu_up == bool 1)"
                         )
                     },
@@ -785,6 +807,44 @@ def check_promtool_rules(rules):
             os.chmod(os.path.join(work, name), 0o644)
         rc, out = _promtool_run(work, "rules.idle-bool.test.yml")
         check("负向对照：gpu_up == bool 1 会把掉卡的卡算成空转", rc != 0, out[-400:])
+
+        # Negative control 3: `> bool 4e9` also keeps low-memory cards as a
+        # zero-valued series, and `and` treats that as a match. The real rule
+        # must use the filtering comparison instead.
+        with open(os.path.join(work, "rules.idle-lowmem.yml"), "w") as f:
+            yaml.safe_dump(
+                _prometheus_rules(
+                    rules,
+                    override={
+                        "gpu-idle-holding-lock": (
+                            "(avg_over_time(gpu_utilization_percent[10m]) < bool 5)"
+                            " and (avg_over_time(gpu_memory_used_bytes[10m]) > bool 4e9)"
+                            " and on (instance, job, node, gpu_index) (gpu_up == 1)"
+                        )
+                    },
+                ),
+                f,
+                sort_keys=False,
+            )
+        idle_lowmem_case = [case for case in cases if "0.5 GiB" in case[0]][0]
+        with open(os.path.join(work, "rules.idle-lowmem.test.yml"), "w") as f:
+            yaml.safe_dump(
+                {
+                    "rule_files": ["rules.idle-lowmem.yml"],
+                    "evaluation_interval": "1m",
+                    "tests": [{
+                        "interval": "1m",
+                        "input_series": idle_lowmem_case[1],
+                        "alert_rule_test": idle_lowmem_case[2],
+                    }],
+                },
+                f,
+                sort_keys=False,
+            )
+        for name in ("rules.idle-lowmem.yml", "rules.idle-lowmem.test.yml"):
+            os.chmod(os.path.join(work, name), 0o644)
+        rc, out = _promtool_run(work, "rules.idle-lowmem.test.yml")
+        check("负向对照：> bool 4e9 会把低显存的卡算成空转", rc != 0, out[-400:])
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
