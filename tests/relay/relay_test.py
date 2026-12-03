@@ -206,6 +206,8 @@ GRAFANA_FIRING = {
         "startsAt": "2026-11-17T15:18:15Z",
         "endsAt": "0001-01-01T00:00:00Z",
         "fingerprint": "19fab50",
+        # Mock link only; real links use Grafana's GF_SERVER_ROOT_URL.
+        "generatorURL": "http://grafana:3000/alerting/grafana/gpu-node-down/view",
     }],
     "groupLabels": {},
     "commonLabels": {"alertname": "GPU Node Down"},
@@ -220,6 +222,17 @@ GRAFANA_FIRING = {
 
 def clone(obj):
     return json.loads(json.dumps(obj))
+
+
+def long_payload():
+    """Enough long UTF-8 node names to exceed both bots' text limits."""
+    payload = clone(GRAFANA_FIRING)
+    payload["alerts"] = []
+    for i in range(100):
+        alert = clone(GRAFANA_FIRING["alerts"][0])
+        alert["labels"]["node"] = "节点%03d-%s" % (i, "长" * 30)
+        payload["alerts"].append(alert)
+    return payload
 
 
 def main():
@@ -246,11 +259,13 @@ def main():
     msg = received[0]
     check("msg_type 为 text", msg.get("msg_type") == "text", str(list(msg)))
     text = msg["content"]["text"]
-    check("含【告警触发】", "【告警触发】" in text, text[:60])
+    check("含【告警】", "【告警】" in text, text[:60])
     check("含 alertname", "GPU Node Down" in text)
     check("含 node 标签", "S12" in text)
-    check("含中文 description", "GPU 监控中断" in text)
-    check("无未渲染模板变量", "{{" not in text and "$labels" not in text)
+    check("含问题摘要", "GPU 节点离线" in text, text)
+    check("含 Grafana 详情链接", "详情：http://grafana:3000/alerting/grafana/gpu-node-down/view" in text, text)
+    check("不展开 description", "GPU 监控中断" not in text)
+    check("无 emoji 和未渲染模板变量", "🔥" not in text and "{{" not in text and "$labels" not in text)
 
     received.clear()
     resolved = clone(GRAFANA_FIRING)
@@ -258,9 +273,42 @@ def main():
     resolved["alerts"][0]["status"] = "resolved"
     resolved["alerts"][0]["endsAt"] = "2026-11-17T15:19:15Z"
     resolved["title"] = "[RESOLVED] GPU Node Down"
-    post(resolved)
+    code, body = post(resolved)
+    check("resolved 也发送", code == 200 and len(received) == 1, "%s %s" % (code, body))
     text = received[0]["content"]["text"]
-    check("resolved 用恢复文案", "【告警恢复】" in text and "✅" in text, text[:60])
+    check("恢复消息使用【恢复】且不展开说明", "【恢复】" in text and "GPU 监控中断" not in text, text)
+    check("恢复消息带节点且无 emoji", "S12" in text and "✅" not in text, text)
+    check("恢复消息也带详情链接", "详情：http://grafana:3000/alerting/grafana/gpu-node-down/view" in text, text)
+
+    received.clear()
+    mixed = clone(GRAFANA_FIRING)
+    recovered = clone(GRAFANA_FIRING["alerts"][0])
+    recovered["status"] = "resolved"
+    recovered["labels"].update(node="S750", gpu_index="6")
+    firing = clone(GRAFANA_FIRING["alerts"][0])
+    firing["labels"].update(node="S53", gpu_index="2")
+    mixed["alerts"] = [firing, recovered]
+    post(mixed)
+    check("混合载荷拆成两条消息", len(received) == 2, str(len(received)))
+    firing_texts = [m["content"]["text"] for m in received if "【告警】" in m["content"]["text"]]
+    resolved_texts = [m["content"]["text"] for m in received if "【恢复】" in m["content"]["text"]]
+    check("触发和恢复各一条", len(firing_texts) == 1 and len(resolved_texts) == 1,
+          str([m["content"]["text"][:20] for m in received]))
+    if firing_texts and resolved_texts:
+        check("触发消息不含恢复节点", "S53" in firing_texts[0] and "S750" not in firing_texts[0], firing_texts[0])
+        check("恢复消息不含触发节点", "S750" in resolved_texts[0] and "S53" not in resolved_texts[0], resolved_texts[0])
+
+    received.clear()
+    grouped = clone(GRAFANA_FIRING)
+    grouped["alerts"] = []
+    for gpu_index in ("0", "1", "3"):
+        alert = clone(GRAFANA_FIRING["alerts"][0])
+        alert["labels"].update(node="S38", gpu_index=gpu_index)
+        grouped["alerts"].append(alert)
+    post(grouped)
+    text = received[0]["content"]["text"]
+    check("同节点多卡合并为一行", "S38：GPU0 GPU1 GPU3" in text, text)
+    check("节点名不重复", text.count("S38") == 1, text)
 
     section("多条与超长消息")
     received.clear()
@@ -272,13 +320,11 @@ def main():
         many["alerts"].append(alert)
     post(many)
     text = received[0]["content"]["text"]
-    check("只展开前 8 条", text.count("🔥") == 8, str(text.count("🔥")))
-    check("其余被汇总", "另有 12 条" in text, text[-60:])
+    check("所有告警节点都保留", "S0" in text and "S19" in text, text[-100:])
+    check("不按 8 条截断且不汇总", "另有" not in text and "🔥" not in text, text[-100:])
 
     received.clear()
-    huge = clone(GRAFANA_FIRING)
-    huge["alerts"][0]["annotations"]["description"] = "x" * 5000
-    post(huge)
+    post(long_payload())
     text = received[0]["content"]["text"]
     check("超长被截断", len(text) <= 3000 and text.endswith("（已截断）"), str(len(text)))
     stop(proc)
@@ -399,10 +445,7 @@ def main():
     text = msg["text"]["content"]
     check("含告警标题和节点", "GPU Node Down" in text and "S12" in text, text[:100])
 
-    huge = clone(GRAFANA_FIRING)
-    huge["alerts"][0]["annotations"]["description"] = "显存" * 3000
-    code, _ = post(huge)
-    check("超长企微消息仍返回 200", code == 200, str(code))
+    post(long_payload())
     text = received[-1]["text"]["content"]
     check("企微文本不超过 2048 个 UTF-8 字节", len(text.encode("utf-8")) <= 2048,
           str(len(text.encode("utf-8"))))

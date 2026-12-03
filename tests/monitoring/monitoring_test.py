@@ -1188,11 +1188,11 @@ def check_gpu_faults(stack, rules):
     if text:
         check("firing 消息带节点", "fake01" in text, text[:200])
         check("firing 消息带卡号", "GPU6" in text, text[:200])
-        check("firing 消息带触发前缀", "告警触发" in text, text[:200])
+        check("firing 消息带触发前缀", "【告警】" in text, text[:200])
     text = stack.wait_message("GPU Count Mismatch")
     check("mock 飞书收到卡数异常消息", bool(text), "no message")
 
-    section("恢复：规则回到不触发，并发出恢复通知")
+    section("恢复：规则回到不触发，并发送独立的恢复通知")
     stack.set_scenario({"gpu_count": 8, "last_success_age": 3, "gpus": make_cards(idle_cards=())})
     for uid in ("gpu-not-reporting", "gpu-count-mismatch", "gpu-exporter-stale",
                 "gpu-idle-holding-lock"):
@@ -1205,7 +1205,7 @@ def check_gpu_faults(stack, rules):
 
     state = stack.wait_rule_state("gpu-not-reporting", {"inactive", "normal", "pending"}, timeout=150)
     check("GPU Not Reporting 已恢复", state in ("inactive", "normal", "pending"), state)
-    text = stack.wait_message("告警恢复", "GPU Not Reporting")
+    text = stack.wait_message("【恢复】", "GPU Not Reporting")
     check("mock 飞书收到同一条告警的恢复消息", bool(text), "no resolve message")
 
 

@@ -32,7 +32,6 @@ WECOM_WEBHOOK_URL    One or more WeCom bot webhook URLs (comma separated), e.g.
                      https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...
                      WeCom needs no separate signature or keyword setting.
 LISTEN_PORT          Default 8080.
-MAX_ALERTS_PER_MSG   Default 8; the rest are summarised.
 
 Endpoints
 ---------
@@ -55,7 +54,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8080"))
 HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "10"))
-MAX_ALERTS_PER_MSG = int(os.environ.get("MAX_ALERTS_PER_MSG", "8"))
 # Feishu rejects very long text messages; keep well below the limit.
 MAX_TEXT_CHARS = 3000
 # WeCom's text content limit is 2048 UTF-8 bytes, not characters.
@@ -103,69 +101,55 @@ def _sign(secret):
     return timestamp, base64.b64encode(digest).decode("utf-8")
 
 
-def _icon(status):
-    return "🔥" if status == "firing" else "✅"
+def render_messages(payload):
+    """Split firing and resolved alerts into separate, concise messages.
 
-
-def _alert_block(alert):
-    status = alert.get("status") or "firing"
-    labels = alert.get("labels") or {}
-    annotations = alert.get("annotations") or {}
-
-    name = labels.get("alertname") or "Alert"
-    targets = []
-    for key in ("node", "instance", "gpu_index", "job", "severity"):
-        if labels.get(key):
-            field = "GPU" + labels[key] if key == "gpu_index" else labels[key]
-            targets.append(field)
-    header = "%s %s%s" % (
-        _icon(status),
-        name,
-        ("（%s）" % " / ".join(targets)) if targets else "",
-    )
-
-    lines = [header]
-    summary = annotations.get("summary")
-    description = annotations.get("description")
-    if summary and summary != name:
-        lines.append("    %s" % summary)
-    if description:
-        lines.append("    %s" % description)
-    if status == "firing" and alert.get("startsAt"):
-        lines.append("    开始: %s" % alert["startsAt"])
-    if status != "firing" and alert.get("endsAt") and not alert["endsAt"].startswith("0001"):
-        lines.append("    恢复: %s" % alert["endsAt"])
-    return "\n".join(lines)
-
-
-def render_message(payload):
-    """Turn a Grafana webhook payload into a Feishu text message."""
-    status = payload.get("status") or "firing"
-    title = payload.get("title") or ""
+    Each message is grouped by node: ``S53：GPU0 GPU1``. Annotations, timestamps
+    and emoji are deliberately omitted; the node and card are the useful part.
+    """
     alerts = payload.get("alerts") or []
-
-    headline = "%s %s" % (
-        "【告警触发】" if status == "firing" else "【告警恢复】",
-        title or ("%d 条告警" % len(alerts)),
-    )
-    blocks = [headline]
-
-    for alert in alerts[:MAX_ALERTS_PER_MSG]:
-        blocks.append(_alert_block(alert))
-    remaining = len(alerts) - MAX_ALERTS_PER_MSG
-    if remaining > 0:
-        blocks.append("… 另有 %d 条告警未展开" % remaining)
-
     if not alerts:
-        # Grafana may send a test notification without an alerts list.
-        message = payload.get("message")
-        if message:
-            blocks.append(str(message))
-
-    text = "\n".join(blocks)
-    if len(text) > MAX_TEXT_CHARS:
-        text = text[: MAX_TEXT_CHARS - 12] + "\n…（已截断）"
-    return text
+        return []
+    first_labels = alerts[0].get("labels") or {}
+    title = (
+        (payload.get("commonLabels") or {}).get("alertname")
+        or first_labels.get("alertname")
+        or payload.get("title")
+        or "GPU 告警"
+    )
+    summary = (alerts[0].get("annotations") or {}).get("summary") or ""
+    # Rule summaries are usually "GPU 空转占卡: S53 GPU0"; keep the problem,
+    # not the first card's identity, in the shared headline.
+    problem = summary.replace("：", ":", 1).split(":", 1)[0].strip() if summary else title
+    if problem != title:
+        title = "%s（%s）" % (problem, title)
+    messages = []
+    for status, heading in (("firing", "【告警】"), ("resolved", "【恢复】")):
+        selected = [
+            alert for alert in alerts
+            if (alert.get("status") or "firing") == status
+        ]
+        if not selected:
+            continue
+        grouped = {}
+        for alert in selected:
+            labels = alert.get("labels") or {}
+            node = labels.get("node") or labels.get("instance") or "unknown"
+            grouped.setdefault(node, set())
+            if labels.get("gpu_index") is not None:
+                grouped[node].add("GPU" + labels["gpu_index"])
+        lines = ["%s%s（%d 项）" % (heading, title, len(selected))]
+        for node in sorted(grouped):
+            cards = sorted(grouped[node], key=lambda card: int(card[3:]))
+            lines.append("%s：%s" % (node, " ".join(cards)) if cards else node)
+        link = next(
+            (alert.get("generatorURL") for alert in selected if alert.get("generatorURL")),
+            payload.get("externalURL") or "",
+        )
+        if link:
+            lines.append("详情：%s" % link)
+        messages.append("\n".join(lines))
+    return messages
 
 
 def _truncate_utf8(text, limit):
@@ -182,6 +166,8 @@ def send_to_target(target, text):
     if target["kind"] == "wecom":
         body = {"msgtype": "text", "text": {"content": _truncate_utf8(text, WECOM_MAX_TEXT_BYTES)}}
     else:
+        if len(text) > MAX_TEXT_CHARS:
+            text = text[: MAX_TEXT_CHARS - 12] + "\n…（已截断）"
         if target["keyword"]:
             text = "%s\n%s" % (target["keyword"], text)
         body = {"msg_type": "text", "content": {"text": text}}
@@ -273,21 +259,26 @@ class Handler(BaseHTTPRequestHandler):
             self._respond(500, {"ok": False, "reason": "no webhook URL is configured"})
             return
 
-        text = render_message(payload)
+        messages = render_messages(payload)
+        if not messages:
+            self._respond(200, {"ok": True, "ignored": "no alert entries"})
+            return
 
         failures = []
-        for index, target in enumerate(targets):
-            try:
-                send_to_target(target, text)
-            except RuntimeError as exc:
-                failures.append("target[%d] (%s): %s" % (index, target["kind"], exc))
-                log("%s send failed %s" % (target["kind"], failures[-1]))
+        for text in messages:
+            for index, target in enumerate(targets):
+                try:
+                    send_to_target(target, text)
+                except RuntimeError as exc:
+                    failures.append("target[%d] (%s): %s" % (index, target["kind"], exc))
+                    log("%s send failed %s" % (target["kind"], failures[-1]))
 
         if failures:
             self._respond(502, {"ok": False, "reason": "; ".join(failures)})
             return
 
-        log("forwarded %s to %d target(s)" % (payload.get("title") or "-", len(targets)))
+        log("forwarded %s as %d message(s) to %d target(s)" % (
+            payload.get("title") or "-", len(messages), len(targets)))
         self._respond(200, {"ok": True})
 
     def log_message(self, fmt, *args):  # keep the journal readable

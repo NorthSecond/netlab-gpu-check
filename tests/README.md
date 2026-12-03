@@ -8,7 +8,7 @@ make test          # 或 ./tests/run-all.sh
 
 ```
 static        29 passed  配置/脚本语法、promtool、目标拆分、embedded 同步、密钥扫描
-relay         47 passed  Grafana -> 飞书/企微 relay 的渲染/加签/关键词/错误/多目标/畸形请求
+relay         57 passed  Grafana -> 飞书/企微 relay 的渲染/加签/关键词/错误/多目标/畸形请求
 exporter      80 passed  exporter 行为（mock NVML / 假 /proc / 假 kmsg / 看门狗，无需 GPU）
 proxy         17 passed  nginx 前门：匿名被拦、登录放行、公开看板不受影响
 install       25 passed  client/install.sh 端到端（容器内假 GPU 节点）
@@ -60,7 +60,7 @@ make test-relay
 
 把 relay 作为**子进程**跑起来，对着 mock 飞书端点验证真实 HTTP 行为：
 
-- 消息渲染（firing / resolved、标签、中文注解、不残留未渲染的模板变量）
+- 消息渲染（firing / resolved 分开发送、按节点聚合卡号、不展开注解、不残留未渲染的模板变量）
 - 多条告警只展开前 8 条、其余汇总；超长消息截断
 - 加签：`timestamp`/`sign` 与飞书文档算法逐字节一致
 - 自定义关键词：消息以关键词开头

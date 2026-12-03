@@ -28,5 +28,5 @@ contactPoints:
         settings:
           url: '${ALERT_RELAY_URL}'
           httpMethod: POST
-          # 发送告警恢复通知
+          # 触发和恢复都发送；relay 会把两种状态拆成独立消息
           disableResolveMessage: false
