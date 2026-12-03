@@ -122,6 +122,28 @@ for forbidden in ("node_cpu", "node_memory", "node_disk", "node_network",
 if pub.get("uid") != "gpu-public-v1":
     errors.append("public dashboard uid changed: %r" % pub.get("uid"))
 
+# --- Node Detail: the variable must work before node_exporter is deployed ----
+nd = json.load(open("%s/server/grafana/provisioning/dashboards/admin/node-detail.json" % repo))
+nd_var = next((v for v in nd["templating"]["list"] if v.get("name") == "node"), {})
+if nd_var.get("query", {}).get("query") != "label_values(gpu_info, node)":
+    errors.append("node-detail node variable must use gpu_info, not a node_exporter metric")
+nd_panels = {p.get("title"): p for p in nd["panels"] if p.get("title")}
+for title in ("GPU Utilization by Card", "GPU Memory by Card", "GPU Temperature",
+              "GPU Power vs Limit"):
+    for target in nd_panels.get(title, {}).get("targets", []):
+        if "gpu_up" not in target.get("expr", ""):
+            errors.append("%s must filter vanished GPUs with gpu_up == 1" % title)
+        if "{{node}}" not in target.get("legendFormat", ""):
+            errors.append("%s legends must include the node label" % title)
+for title in ("GPU Processes", "Containers"):
+    panel = nd_panels.get(title, {})
+    for target in panel.get("targets", []):
+        if target.get("format") != "table" or not target.get("instant"):
+            errors.append("%s targets must be instant table queries" % title)
+    organize = [t for t in panel.get("transformations", []) if t.get("id") == "organize"]
+    if not organize or not organize[0]["options"]["excludeByName"].get("__name__"):
+        errors.append("%s must exclude __name__ before merging metric frames" % title)
+
 print("\n".join(errors))
 sys.exit(1 if errors else 0)
 PY

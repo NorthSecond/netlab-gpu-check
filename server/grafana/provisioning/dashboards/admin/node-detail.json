@@ -12,13 +12,14 @@
         "name": "node",
         "type": "query",
         "query": {
-          "query": "label_values(node_load1, node)",
+          "query": "label_values(gpu_info, node)",
           "refId": "PrometheusVariableQuery"
         },
         "current": {
           "text": ["All"],
           "value": ["$__all"]
         },
+        "sort": 1,
         "includeAll": true,
         "multi": true,
         "allValue": ".+",
@@ -531,15 +532,16 @@
       "targets": [
         {
           "expr": "increase(gpu_violation_seconds_total{node=~\"$node\"}[10m])",
-          "legendFormat": "GPU{{gpu_index}} {{reason}}",
+          "legendFormat": "{{node}} GPU{{gpu_index}} {{reason}}",
           "refId": "A"
         }
       ],
       "gridPos": {"h": 7, "w": 12, "x": 0, "y": 45},
+      "maxDataPoints": 3000,
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "custom": {"lineWidth": 1, "fillOpacity": 10}
+          "custom": {"lineWidth": 1, "fillOpacity": 0}
         }
       }
     },
@@ -551,17 +553,18 @@
       "targets": [
         {
           "expr": "gpu_performance_state{node=~\"$node\"}",
-          "legendFormat": "GPU{{gpu_index}}",
+          "legendFormat": "{{node}} GPU{{gpu_index}}",
           "refId": "A"
         }
       ],
       "gridPos": {"h": 7, "w": 12, "x": 12, "y": 45},
+      "maxDataPoints": 3000,
       "fieldConfig": {
         "defaults": {
           "unit": "short",
           "min": 0,
           "max": 15,
-          "custom": {"lineWidth": 1, "fillOpacity": 10}
+          "custom": {"lineWidth": 1, "fillOpacity": 0}
         }
       }
     },
@@ -572,18 +575,19 @@
       "datasource": {"uid": "prometheus", "type": "prometheus"},
       "targets": [
         {
-          "expr": "gpu_utilization_percent{node=~\"$node\"}",
-          "legendFormat": "GPU{{gpu_index}}",
+          "expr": "gpu_utilization_percent{node=~\"$node\"} and on (instance, gpu_index) (gpu_up{node=~\"$node\"} == 1)",
+          "legendFormat": "{{node}} GPU{{gpu_index}}",
           "refId": "A"
         }
       ],
       "gridPos": {"h": 7, "w": 12, "x": 0, "y": 52},
+      "maxDataPoints": 3000,
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
           "min": 0,
           "max": 100,
-          "custom": {"lineWidth": 1, "fillOpacity": 10}
+          "custom": {"lineWidth": 1, "fillOpacity": 0}
         }
       }
     },
@@ -594,16 +598,17 @@
       "datasource": {"uid": "prometheus", "type": "prometheus"},
       "targets": [
         {
-          "expr": "gpu_memory_used_bytes{node=~\"$node\"}",
-          "legendFormat": "GPU{{gpu_index}}",
+          "expr": "gpu_memory_used_bytes{node=~\"$node\"} and on (instance, gpu_index) (gpu_up{node=~\"$node\"} == 1)",
+          "legendFormat": "{{node}} GPU{{gpu_index}}",
           "refId": "A"
         }
       ],
       "gridPos": {"h": 7, "w": 12, "x": 12, "y": 52},
+      "maxDataPoints": 3000,
       "fieldConfig": {
         "defaults": {
           "unit": "bytes",
-          "custom": {"lineWidth": 1, "fillOpacity": 10}
+          "custom": {"lineWidth": 1, "fillOpacity": 0}
         }
       }
     },
@@ -614,16 +619,17 @@
       "datasource": {"uid": "prometheus", "type": "prometheus"},
       "targets": [
         {
-          "expr": "gpu_temperature_celsius{node=~\"$node\"}",
-          "legendFormat": "GPU{{gpu_index}}",
+          "expr": "gpu_temperature_celsius{node=~\"$node\"} and on (instance, gpu_index) (gpu_up{node=~\"$node\"} == 1)",
+          "legendFormat": "{{node}} GPU{{gpu_index}}",
           "refId": "A"
         }
       ],
       "gridPos": {"h": 7, "w": 12, "x": 0, "y": 59},
+      "maxDataPoints": 3000,
       "fieldConfig": {
         "defaults": {
           "unit": "celsius",
-          "custom": {"lineWidth": 1, "fillOpacity": 10}
+          "custom": {"lineWidth": 1, "fillOpacity": 0}
         }
       }
     },
@@ -634,21 +640,22 @@
       "datasource": {"uid": "prometheus", "type": "prometheus"},
       "targets": [
         {
-          "expr": "gpu_power_draw_watts{node=~\"$node\"}",
-          "legendFormat": "GPU{{gpu_index}} draw",
+          "expr": "gpu_power_draw_watts{node=~\"$node\"} and on (instance, gpu_index) (gpu_up{node=~\"$node\"} == 1)",
+          "legendFormat": "{{node}} GPU{{gpu_index}} draw",
           "refId": "A"
         },
         {
-          "expr": "gpu_power_limit_watts{node=~\"$node\"}",
-          "legendFormat": "GPU{{gpu_index}} limit",
+          "expr": "gpu_power_limit_watts{node=~\"$node\"} and on (instance, gpu_index) (gpu_up{node=~\"$node\"} == 1)",
+          "legendFormat": "{{node}} GPU{{gpu_index}} limit",
           "refId": "B"
         }
       ],
       "gridPos": {"h": 7, "w": 12, "x": 12, "y": 59},
+      "maxDataPoints": 3000,
       "fieldConfig": {
         "defaults": {
           "unit": "watt",
-          "custom": {"lineWidth": 1, "fillOpacity": 10}
+          "custom": {"lineWidth": 1, "fillOpacity": 0}
         }
       }
     },
@@ -689,25 +696,25 @@
       "datasource": {"uid": "prometheus", "type": "prometheus"},
       "targets": [
         {
-          "expr": "gpu_process_memory_bytes{node=~\"$node\"}",
+          "expr": "gpu_process_memory_bytes{node=~\"$node\"} * on (node, pid, container) group_left(command) max by (node, pid, container, command) (gpu_process_info{node=~\"$node\"})",
           "format": "table",
           "instant": true,
           "refId": "A"
         },
         {
-          "expr": "gpu_process_cpu_cores{node=~\"$node\"}",
+          "expr": "gpu_process_cpu_cores{node=~\"$node\"} * on (node, pid, container) group_left(command) max by (node, pid, container, command) (gpu_process_info{node=~\"$node\"})",
           "format": "table",
           "instant": true,
           "refId": "B"
         },
         {
-          "expr": "gpu_process_rss_bytes{node=~\"$node\"}",
+          "expr": "gpu_process_rss_bytes{node=~\"$node\"} * on (node, pid, container) group_left(command) max by (node, pid, container, command) (gpu_process_info{node=~\"$node\"})",
           "format": "table",
           "instant": true,
           "refId": "C"
         },
         {
-          "expr": "gpu_process_info{node=~\"$node\"}",
+          "expr": "max by (node, pid, container, command) (gpu_process_info{node=~\"$node\"})",
           "format": "table",
           "instant": true,
           "refId": "D"
@@ -736,9 +743,8 @@
         {
           "id": "organize",
           "options": {
-            "excludeByName": {"Time": true, "job": true, "instance": true, "Value": true},
+            "excludeByName": {"Time": true, "__name__": true, "job": true, "instance": true, "Value": true},
             "renameByName": {
-              "__name__": "Metric",
               "Value #A": "GPU Memory",
               "Value #B": "CPU Cores",
               "Value #C": "RSS",
@@ -764,25 +770,25 @@
       "datasource": {"uid": "prometheus", "type": "prometheus"},
       "targets": [
         {
-          "expr": "gpu_container_memory_bytes{node=~\"$node\"}",
+          "expr": "max by (node, container) (gpu_container_memory_bytes{node=~\"$node\"})",
           "format": "table",
           "instant": true,
           "refId": "A"
         },
         {
-          "expr": "gpu_container_cpu_cores{node=~\"$node\"}",
+          "expr": "max by (node, container) (gpu_container_cpu_cores{node=~\"$node\"})",
           "format": "table",
           "instant": true,
           "refId": "B"
         },
         {
-          "expr": "gpu_container_processes{node=~\"$node\"}",
+          "expr": "max by (node, container) (gpu_container_processes{node=~\"$node\"})",
           "format": "table",
           "instant": true,
           "refId": "C"
         },
         {
-          "expr": "gpu_container_gpus{node=~\"$node\"}",
+          "expr": "max by (node, container) (gpu_container_gpus{node=~\"$node\"})",
           "format": "table",
           "instant": true,
           "refId": "D"
@@ -807,7 +813,7 @@
         {
           "id": "organize",
           "options": {
-            "excludeByName": {"Time": true, "job": true, "instance": true, "Value": true},
+            "excludeByName": {"Time": true, "__name__": true, "job": true, "instance": true, "Value": true},
             "renameByName": {
               "Value #A": "GPU Memory",
               "Value #B": "CPU Cores",

@@ -379,6 +379,8 @@ Prometheus 会在 1 分钟内热加载。两个文件的 `node` 标签要一致�
 浏览器打开 `http://<server-ip>:3000`：
 
 - 看板 "GPU Cluster Overview"（Admin 目录）与 "GPU Cluster (Public)"（Public 目录）自动加载
+- "Node Detail" 的 `Node` 变量从 `gpu_info` 取值，因此 node_exporter 尚未部署时也能选择节点；
+  按卡曲线只显示 `gpu_up == 1` 的卡，图例带节点名，All 视图不会把不同节点的 GPU0 混在一起。
 - 告警规则在 **Alerting → Alert rules**
 - 通知渠道在 **Alerting → Contact points**
 
