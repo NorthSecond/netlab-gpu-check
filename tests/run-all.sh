@@ -76,6 +76,7 @@ run_suite() {
                 -e TESTS_DIR=/tests \
                 -e CLIENT_DIR=/client \
                 -v "$REPO/client:/client:ro" \
+                -v "$REPO/remote-install.sh:/remote-install.sh:ro" \
                 -v "$HERE:/tests:ro" \
                 "$ALPINE_IMAGE" sh -c \
                 'apk add -q bash python3 py3-pip py3-virtualenv curl procps >/dev/null 2>&1; sh /tests/install/install_test.sh'

@@ -68,9 +68,27 @@ fi
 
 echo "==> Installing dependencies"
 "${INSTALL_DIR}/venv/bin/pip" install --upgrade pip
+# The deprecated `pynvml` distribution (and the nvml-wheel a few nvidia-ml-py
+# releases pulled in) ships the same ``pynvml`` module as nvidia-ml-py; it is
+# what the very first installer shipped. Remove it *before* installing the
+# pinned bindings so the two never fight over the module file.
+for stale in pynvml nvml-wheel; do
+    if "${INSTALL_DIR}/venv/bin/pip" show "${stale}" >/dev/null 2>&1; then
+        echo "==> Removing stale package: ${stale}"
+        "${INSTALL_DIR}/venv/bin/pip" uninstall -y "${stale}" >/dev/null
+    fi
+done
 if ! "${INSTALL_DIR}/venv/bin/pip" install -r "${SCRIPT_DIR}/requirements.txt"; then
     echo "error: dependency installation failed (no network / pip index reachable?)" >&2
     exit 1
+fi
+# Uninstalling a stale distribution can take the shared module file with it, and
+# pip considers the pinned version already satisfied afterwards. Prove the
+# bindings import from the venv itself (not from the directory holding the
+# script) and repair by reinstalling if they do not.
+if ! (cd / && "${INSTALL_DIR}/venv/bin/python" -c 'import pynvml, prometheus_client' >/dev/null 2>&1); then
+    echo "==> Bindings do not import; reinstalling them"
+    "${INSTALL_DIR}/venv/bin/pip" install --force-reinstall -r "${SCRIPT_DIR}/requirements.txt"
 fi
 # Record what actually got installed, for auditing and reproducible reinstalls.
 "${INSTALL_DIR}/venv/bin/pip" freeze > "${INSTALL_DIR}/requirements.lock"
@@ -106,6 +124,7 @@ fi
 echo "==> Waiting for the exporter to serve metrics on :${PORT}"
 if ! "${INSTALL_DIR}/venv/bin/python" - "${PORT}" <<'PY'
 import json
+import re
 import sys
 import time
 import urllib.request
@@ -122,6 +141,12 @@ while time.time() < deadline:
             gpus = sum(1 for l in body.splitlines() if l.startswith("gpu_info{"))
             up = sum(1 for l in body.splitlines() if l.startswith("gpu_up{") and l.endswith(" 1.0"))
             print("    metrics endpoint OK, %d GPU(s) reported (gpu_up==1: %d)" % (gpus, up))
+            version = re.search(r'^gpu_exporter_build_info\{version="([^"]+)"\}', body, re.M)
+            if version:
+                print("    exporter version: %s" % version.group(1))
+            reader = re.search(r"^gpu_xid_reader_up (\S+)", body, re.M)
+            if reader and float(reader.group(1)) != 1.0:
+                print("    WARNING: gpu_xid_reader_up=0 - /dev/kmsg is not readable, Xid alerts will stay silent on this node")
             sys.exit(0)
         last = "endpoint is up but has no gpu_info yet"
     except Exception as exc:  # noqa: BLE001 - retry until the deadline

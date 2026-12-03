@@ -11,7 +11,7 @@ static        29 passed  配置/脚本语法、promtool、目标拆分、embedde
 relay         35 passed  Grafana -> 飞书 relay 的渲染/加签/关键词/错误/多目标/畸形请求
 exporter      80 passed  exporter 行为（mock NVML / 假 /proc / 假 kmsg / 看门狗，无需 GPU）
 proxy         17 passed  nginx 前门：匿名被拦、登录放行、公开看板不受影响
-install       15 passed  client/install.sh 端到端（容器内假 GPU 节点）
+install       25 passed  client/install.sh 端到端（容器内假 GPU 节点）
 node-exporter 75 passed  client/install-node-exporter.sh（0.18.1/1.3.1/1.7.0 三档）
 monitoring   375 passed  PromQL 回归 + 告警链路 + 看板查询（Grafana 数据源）
 grafana-acl   30 passed  目录权限作业：匿名不可见 Admin、幂等、漂移纠正、失败路径

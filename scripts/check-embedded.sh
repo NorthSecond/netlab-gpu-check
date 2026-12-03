@@ -12,18 +12,25 @@ REMOTE="${REPO_DIR}/remote-install.sh"
 
 [ -f "${REMOTE}" ] || { echo "missing ${REMOTE}" >&2; exit 1; }
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "${TMP}"' EXIT
-
 rc=0
 for f in exporter.py install.sh gpu-exporter.service requirements.txt; do
-    if ! grep -qF "$(base64 -w 0 < "${CLIENT_DIR}/${f}")" "${REMOTE}"; then
+    marker="EOF_$(echo "${f}" | tr '.-' '__')"
+    if sed -n "/^base64 -d > ${f} <<'${marker}'$/,/^${marker}$/p" "${REMOTE}" \
+        | sed '1d;$d' | base64 -d | cmp -s - "${CLIENT_DIR}/${f}"; then
+        echo "ok: client/${f} matches the embedded copy"
+    else
         echo "STALE: remote-install.sh does not embed the current client/${f}" >&2
         rc=1
-    else
-        echo "ok: client/${f} matches the embedded copy"
     fi
 done
+
+# The file is meant to be pasted into a terminal: long lines get cut off there.
+if awk 'length > 100 { exit 1 }' "${REMOTE}"; then
+    echo "ok: no line longer than 100 columns (safe to paste)"
+else
+    echo "STALE: remote-install.sh has a line longer than 100 columns" >&2
+    rc=1
+fi
 
 if [ "${rc}" -ne 0 ]; then
     echo "" >&2

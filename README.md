@@ -277,6 +277,10 @@ scp remote-install.sh user@gpu01:/tmp/
 ssh user@gpu01 'sudo bash /tmp/remote-install.sh'
 ```
 
+不上传也行：把 `remote-install.sh` 的**全部内容直接粘贴到节点的 SSH 会话里**。文件整体包在
+一个 `bash <<'...'` 里，粘贴完就在子 shell 中执行，当前 shell 的状态不受影响；行宽不超过
+76 列，不会被终端截断。粘贴后按提示输入 sudo 密码即可。
+
 `install.sh` 会做前置检查（python3 / venv / nvidia-smi）、装 `requirements.txt`
 里锁定的依赖（钉在同时支持 Ubuntu 20.04 的 Python 3.8 的版本上）、安装 systemd 服务，并在结束时**校验 `/metrics` 真的上报了
 `gpu_info`**，失败就打印 `journalctl` 尾部并以非 0 退出。
@@ -487,8 +491,10 @@ Prometheus 会在 1 分钟内热加载。两个文件的 `node` 标签要一致�
 ## 8. Client 维护
 
 ```bash
-# 升级（重跑 install.sh 即可，幂等：不会重建 venv）
+# 升级：重跑 install.sh 即可（幂等：不会重建 venv，同路径同 unit 原地覆盖）
+# 旧版安装器装的废弃 pynvml 包会被自动卸掉，再装钉死版本的 nvidia-ml-py
 sudo bash install.sh
+# 末尾会打印 exporter 版本，以及 /dev/kmsg 是否可读（gpu_xid_reader_up）
 cat /opt/gpu-exporter/requirements.lock   # 实际安装的版本
 
 # 查看状态 / 日志
@@ -621,7 +627,7 @@ static        29 passed   配置/脚本语法、promtool、目标文件拆分、
 relay         35 passed   Grafana -> 飞书 relay 的渲染/加签/关键词/错误/多目标/畸形请求
 exporter      80 passed   exporter 行为（mock NVML / 假 /proc / 假 kmsg / 看门狗，不需要 GPU）
 proxy         17 passed   nginx 前门：匿名被拦、登录放行、公开看板不受影响
-install       15 passed   client/install.sh 端到端（容器内假 GPU 节点）
+install       25 passed   client/install.sh 端到端（容器内假 GPU 节点）
 node-exporter 75 passed   client/install-node-exporter.sh（0.18.1/1.3.1/1.7.0 三档参数）
 monitoring   375 passed   PromQL 回归 + Prometheus/Grafana/relay 告警链路与看板查询
 grafana-acl   30 passed   目录权限作业：匿名不可见 Admin、幂等、漂移纠正、失败路径
