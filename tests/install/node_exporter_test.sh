@@ -225,8 +225,9 @@ case "\$1" in
     ;;
   show)
     if [ -n "\${STUB_EXECSTART:-}" ]; then echo "\$STUB_EXECSTART"; exit 0; fi
-    expand_args
-    echo "{ path=\$NODE_EXPORTER_BIN ; argv[]=\$NODE_EXPORTER_BIN \$ARGS ; ignore_errors=no ; code=0 }"
+    # systemd 245 on Ubuntu 20.04 returns the unexpanded unit template. The
+    # installer must fall back to pgrep for the real process arguments.
+    echo "{ path=\$NODE_EXPORTER_BIN ; argv[]=\$NODE_EXPORTER_BIN \\\$ARGS ; ignore_errors=no ; code=0 }"
     ;;
 esac
 exit 0

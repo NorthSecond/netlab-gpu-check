@@ -275,6 +275,13 @@ PROC_ARGS=""
 if [ "$NO_SYSTEMD" != "1" ] && command -v systemctl >/dev/null 2>&1; then
     PROC_ARGS="$(systemctl show -p ExecStart --value "$PACKAGE" 2>/dev/null || true)"
 fi
+# systemd 245 (Ubuntu 20.04) reports ExecStart as
+# "argv[]=... $ARGS" instead of the expanded arguments. That is the unit
+# template, not the running process; read /proc via pgrep instead of rejecting
+# a healthy service because the literal string $ARGS lacks our flags.
+case "$PROC_ARGS" in
+    *'$ARGS'*) PROC_ARGS="" ;;
+esac
 if [ -z "$PROC_ARGS" ] && command -v pgrep >/dev/null 2>&1; then
     PROC_ARGS="$(pgrep -a -f 'prometheus-node-exporter' 2>/dev/null || true)"
 fi
