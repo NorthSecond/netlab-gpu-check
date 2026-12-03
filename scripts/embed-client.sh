@@ -17,6 +17,7 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CLIENT_DIR="${REPO_DIR}/client"
 OUT="${REPO_DIR}/remote-install.sh"
 NODE_OUT="${REPO_DIR}/remote-node-install.sh"
+ALL_OUT="${REPO_DIR}/remote-all-install.sh"
 
 FILES="exporter.py install.sh gpu-exporter.service requirements.txt"
 
@@ -87,11 +88,11 @@ TMPDIR="$(mktemp -d /tmp/node-exporter-install.XXXXXX)"
 cleanup() { rm -rf "${TMPDIR}"; }
 trap cleanup EXIT INT TERM
 cd "${TMPDIR}"
-base64 -d > install-node-exporter.sh <<'EOF_INSTALL_NODE_EXPORTER'
+base64 -d > install-node-exporter.sh <<'EOF_install_node_exporter_sh'
 NODE_HEADER
 base64 -w 76 < "${CLIENT_DIR}/install-node-exporter.sh" >> "${NODE_OUT}"
 cat >> "${NODE_OUT}" <<'NODE_FOOTER'
-EOF_INSTALL_NODE_EXPORTER
+EOF_install_node_exporter_sh
 if [ "$(id -u)" -eq 0 ]; then
     bash install-node-exporter.sh "$@"
 else
@@ -101,3 +102,51 @@ NODE_EXPORTER_INSTALLER
 NODE_FOOTER
 chmod +x "${NODE_OUT}"
 echo "wrote ${NODE_OUT} ($(wc -l < "${NODE_OUT}") lines, $(wc -c < "${NODE_OUT}") bytes)"
+
+# Fleet installer: upgrade the GPU exporter and install node_exporter in one
+# paste. It intentionally takes no options; non-default ports remain available
+# through the two individual installers.
+cat > "${ALL_OUT}" <<'ALL_HEADER'
+#!/bin/bash
+# GENERATED FILE - do not edit by hand.
+# Regenerate with: scripts/embed-client.sh
+# Verify it is in sync with: scripts/check-embedded.sh
+#
+# Paste the entire file into a node's SSH session. It upgrades the GPU exporter
+# and then installs node_exporter (default ports :9745 and :9100). No upload.
+bash <<'GPU_AND_NODE_EXPORTER_INSTALLER'
+set -euo pipefail
+if [ "$#" -ne 0 ]; then
+    echo "usage: no arguments (use the individual installers for custom ports)" >&2
+    exit 2
+fi
+TMPDIR="$(mktemp -d /tmp/gpu-node-install.XXXXXX)"
+cleanup() { rm -rf "${TMPDIR}"; }
+trap cleanup EXIT INT TERM
+cd "${TMPDIR}"
+ALL_HEADER
+for f in ${FILES} install-node-exporter.sh; do
+    marker="EOF_$(echo "${f}" | tr '.-' '__')"
+    {
+        printf "base64 -d > %s <<'%s'\n" "${f}" "${marker}"
+        base64 -w 76 < "${CLIENT_DIR}/${f}"
+        printf "%s\n" "${marker}"
+    } >> "${ALL_OUT}"
+done
+cat >> "${ALL_OUT}" <<'ALL_FOOTER'
+run_as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        bash "$@"
+    else
+        sudo bash "$@"
+    fi
+}
+echo "==> [1/2] GPU exporter"
+run_as_root install.sh
+echo "==> [2/2] node_exporter"
+run_as_root install-node-exporter.sh
+echo "==> Both installers completed."
+GPU_AND_NODE_EXPORTER_INSTALLER
+ALL_FOOTER
+chmod +x "${ALL_OUT}"
+echo "wrote ${ALL_OUT} ($(wc -l < "${ALL_OUT}") lines, $(wc -c < "${ALL_OUT}") bytes)"

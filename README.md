@@ -8,7 +8,7 @@ client/    exporter.py + install.sh + install-node-exporter.sh +
 server/    docker-compose.yml + prometheus.yml + targets.d/ + grafana/provisioning/
            proxy/grafana.conf       Grafana 对外入口（nginx，拦截泄漏端点）
            feishu-relay/relay.py    Grafana 告警 -> 飞书自定义机器人的格式转换
-scripts/   embed-client.sh（生成 remote-install.sh）/ check-embedded.sh（校验未过期）
+scripts/   embed-client.sh（生成 remote-*.sh 粘贴安装器）/ check-embedded.sh（校验未过期）
 tests/     全部回归测试，`make test` 一条命令跑完（见 tests/README.md）
 docs/      legacy/（已废弃配置存档）、optional-alerts.md（未启用的备选告警）、
            monitoring-plan.md（监控增强实施计划：node_exporter / 进程归因 / Xid / 看板）
@@ -286,7 +286,8 @@ ssh user@gpu01 'sudo bash /tmp/remote-install.sh'
 `gpu_info`**，失败就打印 `journalctl` 尾部并以非 0 退出。
 
 > 修改 `client/` 下任何文件后，记得运行 `./scripts/embed-client.sh` 重新生成
-> `remote-install.sh`；`./scripts/check-embedded.sh` 会检查两者是否已分叉。
+> `remote-install.sh` / `remote-node-install.sh` / `remote-all-install.sh`；
+> `./scripts/check-embedded.sh` 会检查它们是否已分叉。
 
 验证：
 
@@ -311,6 +312,10 @@ ssh user@gpu01 'sudo bash /tmp/install-node-exporter.sh --listen-address :9200'
 不上传文件时，把 `remote-node-install.sh` 的**全部内容直接粘贴到节点的 SSH 会话里**即可：
 它由 `scripts/embed-client.sh` 生成，内部是短行 base64 + heredoc，粘贴后在子 shell 中执行，
 默认监听 :9100。
+
+如果要一次完成“升级 GPU exporter + 安装 node_exporter”，改用 `remote-all-install.sh`：
+同样整文件粘贴，先执行 GPU 升级、再执行 node_exporter 安装，任一步失败就停止。它使用默认
+端口 :9745 / :9100；需要自定义端口时仍使用两个单独的安装器。
 
 脚本做的事情：
 

@@ -48,7 +48,7 @@ make test-relay
 
 ### `tests/static/checks.sh`
 
-- `remote-install.sh` 是否与 `client/` 分叉（历史 bug：它曾长期装废弃的 `pynvml`）
+- `remote-install.sh` / `remote-node-install.sh` / `remote-all-install.sh` 是否与 `client/` 分叉（历史 bug：曾长期装废弃的 `pynvml`）
 - provisioning / prometheus / compose 的 YAML+JSON 能否解析
 - `client/exporter.py`、`server/feishu-relay/relay.py` 能否编译
 - 所有 shell 脚本语法（`bash -n` / `sh -n`）

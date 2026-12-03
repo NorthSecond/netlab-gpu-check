@@ -12,7 +12,7 @@ TMPDIR="$(mktemp -d /tmp/node-exporter-install.XXXXXX)"
 cleanup() { rm -rf "${TMPDIR}"; }
 trap cleanup EXIT INT TERM
 cd "${TMPDIR}"
-base64 -d > install-node-exporter.sh <<'EOF_INSTALL_NODE_EXPORTER'
+base64 -d > install-node-exporter.sh <<'EOF_install_node_exporter_sh'
 IyEvYmluL2Jhc2gKIyBJbnN0YWxsIG5vZGVfZXhwb3J0ZXIgb24gb25lIEdQVSBub2RlLCBmcm9t
 IHRoZSBVYnVudHUgZGlzdHJpYnV0aW9uIHBhY2thZ2UuCiMKIyBVc2FnZToKIyAgIHN1ZG8gYmFz
 aCBpbnN0YWxsLW5vZGUtZXhwb3J0ZXIuc2ggICAgICAgICAgICAgICAgICAgICAgIyBsaXN0ZW4g
@@ -302,7 +302,7 @@ cCAtcCAke0JBQ0tVUH0gJHtERUZBVUxUU19GSUxFfSAgICMgcmVzdG9yZSB0aGUgcHJldmlvdXMg
 QVJHUyIKZmkKZWNobyAiICAgICAgc3lzdGVtY3RsIHJlc3RhcnQgJHtQQUNLQUdFfSIKZWNobyAi
 ICAgIFJlbWVtYmVyIHRvIHJlbW92ZSB0aGUgbm9kZS1ub2RlcyB0YXJnZXQgaWYgdGhpcyBub2Rl
 IGlzIGRlY29tbWlzc2lvbmVkLiIK
-EOF_INSTALL_NODE_EXPORTER
+EOF_install_node_exporter_sh
 if [ "$(id -u)" -eq 0 ]; then
     bash install-node-exporter.sh "$@"
 else
