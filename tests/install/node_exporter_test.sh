@@ -383,4 +383,19 @@ check "未知参数退出码" "$?" "2"
 bash "$INSTALLER" --listen-address > "$WORK/arg2.log" 2>&1
 [ "$?" -ne 0 ] && ok "--listen-address 缺值时失败退出" || bad "--listen-address 缺值未失败"
 
+section "单文件安装器 remote-node-install.sh：粘贴到交互式 bash 也能装"
+if [ -f /remote-node-install.sh ]; then
+    if STUB_FIXTURE="$FIXTURES/node-exporter-1.7.0-help.txt" \
+        bash -is -- --listen-address :9200 < /remote-node-install.sh > "$WORK/paste.log" 2>&1; then
+        ok "粘贴式安装退出码 0"
+    else
+        bad "粘贴式安装失败"; tail -15 "$WORK/paste.log" | sed 's/^/       /'
+    fi
+    assert_contains "参数穿透到安装器" "$(args_line)" "--web.listen-address=:9200"
+    assert_contains "安装完成" "$(cat "$WORK/paste.log")" "Done: node_exporter 1.7.0 on :9200"
+    check "临时目录已清理" "$(ls -d /tmp/node-exporter-install.* 2>/dev/null | wc -l)" "0"
+else
+    skip "remote-node-install.sh 未挂载，跳过"
+fi
+
 finish

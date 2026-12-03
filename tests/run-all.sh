@@ -104,6 +104,7 @@ run_suite() {
                 -e TESTS_DIR=/tests \
                 -e CLIENT_DIR=/client \
                 -v "$REPO/client:/client:ro" \
+                -v "$REPO/remote-node-install.sh:/remote-node-install.sh:ro" \
                 -v "$HERE:/tests:ro" \
                 "$ALPINE_IMAGE" sh -c \
                 'apk add -q bash python3 curl procps >/dev/null 2>&1; sh /tests/install/node_exporter_test.sh'

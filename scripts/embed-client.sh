@@ -16,6 +16,7 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CLIENT_DIR="${REPO_DIR}/client"
 OUT="${REPO_DIR}/remote-install.sh"
+NODE_OUT="${REPO_DIR}/remote-node-install.sh"
 
 FILES="exporter.py install.sh gpu-exporter.service requirements.txt"
 
@@ -67,3 +68,36 @@ FOOTER
 
 chmod +x "${OUT}"
 echo "wrote ${OUT} ($(wc -l < "${OUT}") lines, $(wc -c < "${OUT}") bytes)"
+
+# The node_exporter installer gets the same paste-safe treatment. It is a
+# separate payload so upgrading the GPU exporter and installing node_exporter
+# remain independent operations on a node.
+cat > "${NODE_OUT}" <<'NODE_HEADER'
+#!/bin/bash
+# GENERATED FILE - do not edit by hand.
+# Regenerate with: scripts/embed-client.sh
+# Verify it is in sync with: scripts/check-embedded.sh
+#
+# Single-file node_exporter installer. Paste the entire file into an SSH session
+# on the node; the heredoc below runs it in a child bash. No upload is needed.
+# Usage: sudo bash remote-node-install.sh [--listen-address :9100]
+bash -s -- "$@" <<'NODE_EXPORTER_INSTALLER'
+set -euo pipefail
+TMPDIR="$(mktemp -d /tmp/node-exporter-install.XXXXXX)"
+cleanup() { rm -rf "${TMPDIR}"; }
+trap cleanup EXIT INT TERM
+cd "${TMPDIR}"
+base64 -d > install-node-exporter.sh <<'EOF_INSTALL_NODE_EXPORTER'
+NODE_HEADER
+base64 -w 76 < "${CLIENT_DIR}/install-node-exporter.sh" >> "${NODE_OUT}"
+cat >> "${NODE_OUT}" <<'NODE_FOOTER'
+EOF_INSTALL_NODE_EXPORTER
+if [ "$(id -u)" -eq 0 ]; then
+    bash install-node-exporter.sh "$@"
+else
+    sudo bash install-node-exporter.sh "$@"
+fi
+NODE_EXPORTER_INSTALLER
+NODE_FOOTER
+chmod +x "${NODE_OUT}"
+echo "wrote ${NODE_OUT} ($(wc -l < "${NODE_OUT}") lines, $(wc -c < "${NODE_OUT}") bytes)"

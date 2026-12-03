@@ -12,7 +12,7 @@ relay         35 passed  Grafana -> 飞书 relay 的渲染/加签/关键词/错�
 exporter      80 passed  exporter 行为（mock NVML / 假 /proc / 假 kmsg / 看门狗，无需 GPU）
 proxy         17 passed  nginx 前门：匿名被拦、登录放行、公开看板不受影响
 install       25 passed  client/install.sh 端到端（容器内假 GPU 节点）
-node-exporter 75 passed  client/install-node-exporter.sh（0.18.1/1.3.1/1.7.0 三档）
+node-exporter 79 passed  client/install-node-exporter.sh（0.18.1/1.3.1/1.7.0 三档）
 monitoring   375 passed  PromQL 回归 + 告警链路 + 看板查询（Grafana 数据源）
 grafana-acl   30 passed  目录权限作业：匿名不可见 Admin、幂等、漂移纠正、失败路径
 ```
@@ -100,7 +100,8 @@ make test-relay
 真实二进制抓下来的帮助输出（0.18.1 / 1.3.1 / 1.7.0），**未知参数像 kingpin 一样报
 `unknown long flag` 并以非 0 退出**，`/metrics` 只包含这些参数实际启用的 collector。
 
-这覆盖三个 Ubuntu 发行版的真实差异：
+这覆盖三个 Ubuntu 发行版的真实差异，并额外验证 `remote-node-install.sh` 可以像粘贴文本一样
+从 stdin 交给交互式 bash 执行、参数能穿透到安装器：
 
 | 版本 | `--collector.disable-defaults` | diskstats 过滤参数 | filesystem 过滤参数 |
 | --- | --- | --- | --- |

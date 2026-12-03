@@ -308,6 +308,10 @@ ssh user@gpu01 'sudo bash /tmp/install-node-exporter.sh'            # 默认 :91
 ssh user@gpu01 'sudo bash /tmp/install-node-exporter.sh --listen-address :9200'
 ```
 
+不上传文件时，把 `remote-node-install.sh` 的**全部内容直接粘贴到节点的 SSH 会话里**即可：
+它由 `scripts/embed-client.sh` 生成，内部是短行 base64 + heredoc，粘贴后在子 shell 中执行，
+默认监听 :9100。
+
 脚本做的事情：
 
 - `apt-get install prometheus-node-exporter`，包不存在时按需启用 `universe`；
@@ -630,7 +634,7 @@ relay         35 passed   Grafana -> 飞书 relay 的渲染/加签/关键词/错
 exporter      80 passed   exporter 行为（mock NVML / 假 /proc / 假 kmsg / 看门狗，不需要 GPU）
 proxy         17 passed   nginx 前门：匿名被拦、登录放行、公开看板不受影响
 install       25 passed   client/install.sh 端到端（容器内假 GPU 节点）
-node-exporter 75 passed   client/install-node-exporter.sh（0.18.1/1.3.1/1.7.0 三档参数）
+node-exporter 79 passed   client/install-node-exporter.sh（0.18.1/1.3.1/1.7.0 三档参数）
 monitoring   375 passed   PromQL 回归 + Prometheus/Grafana/relay 告警链路与看板查询
 grafana-acl   30 passed   目录权限作业：匿名不可见 Admin、幂等、漂移纠正、失败路径
 ```
