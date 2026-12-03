@@ -244,7 +244,7 @@
           "refId": "C"
         },
         {
-          "expr": "(1 - avg by (node) (rate(node_cpu_seconds_total{mode=\"idle\"}[$__rate_interval]))) * 100",
+          "expr": "(1 - avg by (node) (rate(node_cpu_seconds_total{mode=\"idle\"}[2m]))) * 100",
           "format": "table",
           "instant": true,
           "refId": "D"
@@ -262,7 +262,7 @@
           "refId": "F"
         }
       ],
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 10},
+      "gridPos": {"h": 12, "w": 12, "x": 0, "y": 10},
       "fieldConfig": {
         "defaults": {},
         "overrides": [
@@ -321,7 +321,7 @@
         {
           "id": "organize",
           "options": {
-            "excludeByName": {"Time": true},
+            "excludeByName": {"Time": true, "__name__": true, "job": true, "instance": true},
             "renameByName": {
               "Value #A": "GPUs",
               "Value #B": "Memory %",
@@ -359,7 +359,7 @@
           "refId": "A"
         }
       ],
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 10},
+      "gridPos": {"h": 12, "w": 12, "x": 12, "y": 10},
       "fieldConfig": {
         "defaults": {},
         "overrides": [
@@ -400,31 +400,31 @@
       "datasource": {"uid": "prometheus", "type": "prometheus"},
       "targets": [
         {
-          "expr": "gpu_container_memory_bytes",
+          "expr": "max by (node, container) (gpu_container_memory_bytes)",
           "format": "table",
           "instant": true,
           "refId": "A"
         },
         {
-          "expr": "gpu_container_cpu_cores",
+          "expr": "max by (node, container) (gpu_container_cpu_cores)",
           "format": "table",
           "instant": true,
           "refId": "B"
         },
         {
-          "expr": "gpu_container_processes",
+          "expr": "max by (node, container) (gpu_container_processes)",
           "format": "table",
           "instant": true,
           "refId": "C"
         },
         {
-          "expr": "gpu_container_gpus",
+          "expr": "max by (node, container) (gpu_container_gpus)",
           "format": "table",
           "instant": true,
           "refId": "D"
         }
       ],
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 18},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 22},
       "fieldConfig": {
         "defaults": {},
         "overrides": [
@@ -452,7 +452,8 @@
               "Value #B": "CPU Cores",
               "Value #C": "Processes",
               "Value #D": "GPUs",
-              "container": "User"
+              "container": "User",
+              "node": "Node"
             }
           }
         },
@@ -476,7 +477,7 @@
       "collapsed": false,
       "repeat": "node",
       "repeatDirection": "v",
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 26},
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 30},
       "panels": [
         {
           "id": 21,

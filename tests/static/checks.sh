@@ -151,6 +151,25 @@ for panel in nd["panels"]:
         if "node_" in expr and "rate(" in expr and "[2m]" not in expr:
             errors.append("node rate in %s must use a 2m window" % panel.get("title"))
 
+# --- GPU Overview: merge container rows by identity, not by metric name -------
+ov = json.load(open("%s/server/grafana/provisioning/dashboards/admin/gpu-overview.json" % repo))
+ov_panels = {p.get("title"): p for p in ov["panels"] if p.get("title")}
+ranking = ov_panels.get("All Users Ranking", {})
+for target in ranking.get("targets", []):
+    if "max by (node, container)" not in target.get("expr", ""):
+        errors.append("All Users Ranking must aggregate by node/container before Merge")
+nodes = ov_panels.get("Nodes Overview", {})
+for target in nodes.get("targets", []):
+    expr = target.get("expr", "")
+    if "node_" in expr and "rate(" in expr and "[2m]" not in expr:
+        errors.append("Nodes Overview node rates must use a 2m window")
+organize = [t for t in nodes.get("transformations", []) if t.get("id") == "organize"]
+if not organize or not all(organize[0]["options"]["excludeByName"].get(k) for k in ("job", "instance")):
+    errors.append("Nodes Overview must exclude the empty job/instance columns")
+for title in ("Nodes Overview", "Active Processes"):
+    if ov_panels.get(title, {}).get("gridPos", {}).get("h", 0) < 12:
+        errors.append("%s must reserve enough height for the node/process tables" % title)
+
 print("\n".join(errors))
 sys.exit(1 if errors else 0)
 PY
