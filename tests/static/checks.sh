@@ -143,6 +143,13 @@ for title in ("GPU Processes", "Containers"):
     organize = [t for t in panel.get("transformations", []) if t.get("id") == "organize"]
     if not organize or not organize[0]["options"]["excludeByName"].get("__name__"):
         errors.append("%s must exclude __name__ before merging metric frames" % title)
+# node-nodes scrapes once a minute; a one-minute rate window often contains
+# fewer than two samples and renders as No data, so node rates use 2m.
+for panel in nd["panels"]:
+    for target in panel.get("targets", []):
+        expr = target.get("expr", "")
+        if "node_" in expr and "rate(" in expr and "[2m]" not in expr:
+            errors.append("node rate in %s must use a 2m window" % panel.get("title"))
 
 print("\n".join(errors))
 sys.exit(1 if errors else 0)

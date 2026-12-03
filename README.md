@@ -385,6 +385,7 @@ Prometheus 会在 1 分钟内热加载。两个文件的 `node` 标签要一致�
 - 看板 "GPU Cluster Overview"（Admin 目录）与 "GPU Cluster (Public)"（Public 目录）自动加载
 - "Node Detail" 的 `Node` 变量从 `gpu_info` 取值，因此 node_exporter 尚未部署时也能选择节点；
   按卡曲线只显示 `gpu_up == 1` 的卡，图例带节点名，All 视图不会把不同节点的 GPU0 混在一起。
+  节点指标 60 秒才抓一次，CPU/磁盘/网络的 `rate()` 固定使用 2 分钟窗口，避免窗口内不足两个样本。
 - 告警规则在 **Alerting → Alert rules**
 - 通知渠道在 **Alerting → Contact points**
 
