@@ -31,19 +31,14 @@
   "panels": [
     {
       "id": 1,
-      "title": "GPUs Visible / gpu_count",
+      "title": "GPUs Visible",
       "type": "stat",
       "datasource": {"uid": "prometheus", "type": "prometheus"},
       "targets": [
         {
-          "expr": "sum(gpu_up{node=~\"$node\"})",
-          "legendFormat": "gpu_up==1",
-          "refId": "A"
-        },
-        {
           "expr": "sum(gpu_count{node=~\"$node\"})",
           "legendFormat": "gpu_count",
-          "refId": "B"
+          "refId": "A"
         }
       ],
       "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
