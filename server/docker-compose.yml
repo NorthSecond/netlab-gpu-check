@@ -109,6 +109,8 @@ services:
       - FEISHU_KEYWORD=${FEISHU_KEYWORD:-}
       # 企业微信群机器人（可选，与飞书互不影响，可同时配置）
       - WECOM_WEBHOOK_URL=${WECOM_WEBHOOK_URL:-}
+      # 空转告警发送前查询进程归属；测试环境可留空关闭
+      - PROMETHEUS_URL=${PROMETHEUS_URL:-http://prometheus:9090}
       - TZ=${TZ:-Asia/Shanghai}
     healthcheck:
       # /healthz answers 503 until FEISHU_WEBHOOK_URL is set. That is a broken

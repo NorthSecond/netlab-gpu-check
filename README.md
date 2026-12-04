@@ -453,7 +453,7 @@ Prometheus 会在 1 分钟内热加载。两个文件的 `node` 标签要一致�
 {
   "msg_type": "text",
   "content": {
-    "text": "【告警】GPU 节点离线（GPU Node Down，1 项）\nS12\n详情：http://<server-ip>:3000/alerting/grafana/gpu-node-down/view"
+    "text": "【告警】GPU 空转占卡（GPU Idle Holding Lock，1 项）\nS53：GPU0(luowang)\n详情：http://<server-ip>:3000/alerting/grafana/gpu-idle-holding-lock/view"
   },
   "timestamp": "...",
   "sign": "..."
@@ -461,6 +461,7 @@ Prometheus 会在 1 分钟内热加载。两个文件的 `node` 标签要一致�
 ```
 
 - 标题包含问题摘要和规则名；只保留节点和卡号，不展开 description/时间戳；同一节点的多张卡合并为一行
+- `GPU Idle Holding Lock` 发送前会查一次 `gpu_process_info`，把当前占卡容器标成 `GPU0(luowang)`；查询失败只丢失这个补充信息，不阻断告警
 - 每条消息末尾带 `generatorURL` 详情链接（由 `GF_SERVER_ROOT_URL` 决定对外地址）；触发和恢复都会发送，但拆成独立的 `【告警】` / `【恢复】` 消息
 - 超长消息截断到 3000 字符（飞书对文本长度有限制）
 - `timestamp`/`sign` 仅在配置了 `FEISHU_SIGN_SECRET` 时出现；企微不使用这两个字段
@@ -653,7 +654,7 @@ make test
 
 ```
 static        29 passed   配置/脚本语法、promtool、目标文件拆分、embedded 同步、密钥扫描
-relay         57 passed   Grafana -> 飞书/企微 relay 的渲染/加签/关键词/错误/多目标/畸形请求
+relay         61 passed   Grafana -> 飞书/企微 relay 的渲染/加签/关键词/错误/多目标/畸形请求/占卡容器
 exporter      80 passed   exporter 行为（mock NVML / 假 /proc / 假 kmsg / 看门狗，不需要 GPU）
 proxy         17 passed   nginx 前门：匿名被拦、登录放行、公开看板不受影响
 install       25 passed   client/install.sh 端到端（容器内假 GPU 节点）

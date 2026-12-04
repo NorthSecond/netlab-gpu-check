@@ -34,6 +34,7 @@ FAIL = 0
 SKIP = 0
 RELAY_PORT = 0
 FEISHU_PORT = 0
+PROM_PORT = 0
 received = []
 FEISHU_MODE = {"mode": "ok"}
 
@@ -82,6 +83,29 @@ class MockFeishu(BaseHTTPRequestHandler):
         else:
             payload = json.dumps({"code": 0, "msg": "success"}).encode()
             self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *a):
+        pass
+
+
+class MockPrometheus(BaseHTTPRequestHandler):
+    """Minimal /api/v1/query responder for gpu_process_info enrichment."""
+
+    def do_GET(self):
+        result = [
+            {"metric": {"__name__": "gpu_process_info", "node": "S53", "gpu_index": "0",
+                        "pid": "382656", "container": "liangquanfeng", "command": "pt_main_thread"},
+             "value": [0, "1"]},
+            {"metric": {"__name__": "gpu_process_info", "node": "S53", "gpu_index": "1",
+                        "pid": "382675", "container": "luowang", "command": "pt_main_thread"},
+             "value": [0, "1"]},
+        ]
+        payload = json.dumps({"status": "success", "data": {"resultType": "vector", "result": result}}).encode()
+        self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
@@ -236,19 +260,22 @@ def long_payload():
 
 
 def main():
-    global RELAY_PORT, FEISHU_PORT
+    global RELAY_PORT, FEISHU_PORT, PROM_PORT
     if not os.path.isfile(RELAY):
         print("ERROR: relay not found at %s" % RELAY, file=sys.stderr)
         return 2
 
     RELAY_PORT = int(os.environ.get("RELAY_TEST_PORT") or pick_port(18800))
     FEISHU_PORT = pick_port(RELAY_PORT + 1)
+    PROM_PORT = pick_port(FEISHU_PORT + 1)
     if not (is_free(RELAY_PORT) and is_free(FEISHU_PORT)):
         print("ERROR: ports %d/%d busy" % (RELAY_PORT, FEISHU_PORT), file=sys.stderr)
         return 2
 
     feishu = ThreadingHTTPServer(("127.0.0.1", FEISHU_PORT), MockFeishu)
     threading.Thread(target=feishu.serve_forever, daemon=True).start()
+    prometheus = ThreadingHTTPServer(("127.0.0.1", PROM_PORT), MockPrometheus)
+    threading.Thread(target=prometheus.serve_forever, daemon=True).start()
 
     # ------------------------------------------------------------ rendering
     section("消息渲染")
@@ -459,6 +486,29 @@ def main():
     out = stop(proc)
     check("启动日志包含企微目标", "'wecom': 1" in out, out[:160])
     received.clear()
+
+    section("空转告警补充占卡容器")
+    proc = start_relay(PROMETHEUS_URL="http://127.0.0.1:%d" % PROM_PORT)
+    idle = clone(GRAFANA_FIRING)
+    idle["commonLabels"]["alertname"] = "GPU Idle Holding Lock"
+    idle["alerts"] = []
+    for gpu_index in ("0", "1"):
+        alert = clone(GRAFANA_FIRING["alerts"][0])
+        alert["labels"].update(node="S53", gpu_index=gpu_index)
+        idle["alerts"].append(alert)
+    post(idle)
+    text = received[0]["content"]["text"]
+    check("GPU0 标注占卡容器", "GPU0(liangquanfeng)" in text, text)
+    check("GPU1 标注占卡容器", "GPU1(luowang)" in text, text)
+    stop(proc)
+
+    received.clear()
+    proc = start_relay(PROMETHEUS_URL="http://127.0.0.1:1")
+    code, _ = post(idle)
+    check("Prometheus 不可达不阻断告警", code == 200 and len(received) == 1, str(code))
+    check("查不到容器时保留卡号", "GPU0" in received[0]["content"]["text"], received[0]["content"]["text"])
+    stop(proc)
+    prometheus.shutdown()
 
     feishu.shutdown()
     print("\nrelay: %d passed, %d failed, %d skipped" % (PASS, FAIL, SKIP))

@@ -49,11 +49,15 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8080"))
 HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "10"))
+# Empty disables process enrichment (used by tests); compose points this at the
+# Prometheus container so idle alerts can name the occupying containers.
+PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "").rstrip("/")
 # Feishu rejects very long text messages; keep well below the limit.
 MAX_TEXT_CHARS = 3000
 # WeCom's text content limit is 2048 UTF-8 bytes, not characters.
@@ -101,6 +105,42 @@ def _sign(secret):
     return timestamp, base64.b64encode(digest).decode("utf-8")
 
 
+def _gpu_containers(alerts):
+    """(node, gpu_index) -> container names, looked up once per notification.
+
+    Failure to reach Prometheus only loses the optional annotation; it must
+    never stop the alert itself.
+    """
+    if not PROMETHEUS_URL:
+        return {}
+    nodes = sorted({
+        (alert.get("labels") or {}).get("node")
+        for alert in alerts
+        if (alert.get("labels") or {}).get("node")
+    })
+    if not nodes:
+        return {}
+    query = 'gpu_process_info{node=~"%s"}' % "|".join(nodes)
+    url = "%s/api/v1/query?query=%s" % (PROMETHEUS_URL, urllib.parse.quote(query))
+    try:
+        with urllib.request.urlopen(url, timeout=min(HTTP_TIMEOUT, 3)) as resp:
+            result = json.load(resp)
+    except Exception as exc:  # noqa: BLE001 - enrichment is best effort
+        log("cannot query process owners from Prometheus: %s" % exc)
+        return {}
+    if result.get("status") != "success":
+        log("Prometheus process-owner query failed: %s" % result.get("error"))
+        return {}
+    owners = {}
+    for sample in result.get("data", {}).get("result", []):
+        labels = sample.get("metric") or {}
+        node, gpu_index = labels.get("node"), labels.get("gpu_index")
+        container = labels.get("container")
+        if node and gpu_index is not None and container:
+            owners.setdefault((node, gpu_index), set()).add(container)
+    return owners
+
+
 def render_messages(payload):
     """Split firing and resolved alerts into separate, concise messages.
 
@@ -111,18 +151,20 @@ def render_messages(payload):
     if not alerts:
         return []
     first_labels = alerts[0].get("labels") or {}
-    title = (
+    alert_name = (
         (payload.get("commonLabels") or {}).get("alertname")
         or first_labels.get("alertname")
         or payload.get("title")
         or "GPU 告警"
     )
+    title = alert_name
     summary = (alerts[0].get("annotations") or {}).get("summary") or ""
     # Rule summaries are usually "GPU 空转占卡: S53 GPU0"; keep the problem,
     # not the first card's identity, in the shared headline.
     problem = summary.replace("：", ":", 1).split(":", 1)[0].strip() if summary else title
     if problem != title:
         title = "%s（%s）" % (problem, title)
+    owners = _gpu_containers(alerts) if alert_name == "GPU Idle Holding Lock" else {}
     messages = []
     for status, heading in (("firing", "【告警】"), ("resolved", "【恢复】")):
         selected = [
@@ -140,8 +182,11 @@ def render_messages(payload):
                 grouped[node].add("GPU" + labels["gpu_index"])
         lines = ["%s%s（%d 项）" % (heading, title, len(selected))]
         for node in sorted(grouped):
-            cards = sorted(grouped[node], key=lambda card: int(card[3:]))
-            lines.append("%s：%s" % (node, " ".join(cards)) if cards else node)
+            rendered = []
+            for card in sorted(grouped[node], key=lambda card: int(card[3:])):
+                containers = sorted(owners.get((node, card[3:]), set()))
+                rendered.append(card + ("(%s)" % "/".join(containers) if containers else ""))
+            lines.append("%s：%s" % (node, " ".join(rendered)) if rendered else node)
         link = next(
             (alert.get("generatorURL") for alert in selected if alert.get("generatorURL")),
             payload.get("externalURL") or "",
