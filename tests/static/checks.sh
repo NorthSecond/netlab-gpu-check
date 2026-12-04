@@ -128,6 +128,10 @@ nd_var = next((v for v in nd["templating"]["list"] if v.get("name") == "node"), 
 if nd_var.get("query", {}).get("query") != "label_values(gpu_info, node)":
     errors.append("node-detail node variable must use gpu_info, not a node_exporter metric")
 nd_panels = {p.get("title"): p for p in nd["panels"] if p.get("title")}
+visible = nd_panels.get("GPUs Visible / gpu_count", {})
+for target in visible.get("targets", []):
+    if not target.get("expr", "").startswith("sum("):
+        errors.append("GPUs Visible stats must aggregate across the selected nodes")
 for title in ("GPU Utilization by Card", "GPU Memory by Card", "GPU Temperature",
               "GPU Power vs Limit"):
     for target in nd_panels.get(title, {}).get("targets", []):

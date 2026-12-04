@@ -41,7 +41,7 @@
           "refId": "A"
         },
         {
-          "expr": "gpu_count{node=~\"$node\"}",
+          "expr": "sum(gpu_count{node=~\"$node\"})",
           "legendFormat": "gpu_count",
           "refId": "B"
         }
